@@ -11,7 +11,7 @@ import { Icon, type IconName } from './icons'
  * narrow screens (in CSS); the top menu strip is hidden there in its place.
  */
 
-export type NavPage = 'divisions' | 'missions' | 'campaigns' | 'forge' | 'market' | 'blend' | 'swap' | 'ledger' | 'settings' | 'couch'
+export type NavPage = 'divisions' | 'missions' | 'campaigns' | 'conquest' | 'forge' | 'market' | 'blend' | 'swap' | 'ledger' | 'settings' | 'couch'
 
 const TABS: [NavPage, string, IconName][] = [
   ['divisions', 'Divisions', 'army'],
@@ -20,6 +20,7 @@ const TABS: [NavPage, string, IconName][] = [
   ['swap', 'Swap', 'wallet']
 ]
 const MORE: [NavPage, string, IconName, string][] = [
+  ['conquest', 'Conquest', 'globe', 'The six planets, sector by sector'],
   ['market', 'Market', 'cart', 'Buy and upgrade'],
   ['forge', 'Forge', 'flame', 'Levels and slots'],
   ['blend', 'Blend', 'spark', 'Blend new cards'],

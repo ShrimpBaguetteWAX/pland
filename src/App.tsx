@@ -11,6 +11,7 @@ import { Army } from './ui/Army'
 import { Icon, type IconName } from './ui/icons'
 import { Blend } from './ui/Blend'
 import { Campaigns } from './ui/Campaigns'
+import { Conquest } from './ui/Conquest'
 import { BarActions } from './ui/BarActions'
 import { Forge } from './ui/Forge'
 import { Market } from './ui/Market'
@@ -27,10 +28,10 @@ import { Toaster } from './ui/Toaster'
  * bar reads as the finished game will, and say they are still to come.
  */
 
-type Page = 'divisions' | 'missions' | 'campaigns' | 'forge' | 'market' | 'blend' | 'swap' | 'ledger' | 'settings' | 'couch'
-const PAGES: Record<string, Page> = { Divisions: 'divisions', Missions: 'missions', Campaigns: 'campaigns', Forge: 'forge', Market: 'market', Blend: 'blend', Swap: 'swap', Ledger: 'ledger' }
+type Page = 'divisions' | 'missions' | 'campaigns' | 'conquest' | 'forge' | 'market' | 'blend' | 'swap' | 'ledger' | 'settings' | 'couch'
+const PAGES: Record<string, Page> = { Divisions: 'divisions', Missions: 'missions', Campaigns: 'campaigns', Conquest: 'conquest', Forge: 'forge', Market: 'market', Blend: 'blend', Swap: 'swap', Ledger: 'ledger' }
 
-const ALL_PAGES: Page[] = ['divisions', 'missions', 'campaigns', 'forge', 'market', 'blend', 'swap', 'ledger', 'settings', 'couch']
+const ALL_PAGES: Page[] = ['divisions', 'missions', 'campaigns', 'conquest', 'forge', 'market', 'blend', 'swap', 'ledger', 'settings', 'couch']
 /** Couch mode, the old deck's full-screen phone view: loaded (with its fonts and art) only when opened. */
 const Couch = lazy(() => import('./ui/Couch'))
 /** The page named in the address (#missions); Divisions when there is none or it is unknown. */
@@ -43,6 +44,7 @@ const MENU: [string, IconName][] = [
   ['Divisions', 'army'],
   ['Missions', 'rocket'],
   ['Campaigns', 'flag'],
+  ['Conquest', 'globe'],
   ['Forge', 'flame'],
   ['Market', 'cart'],
   ['Blend', 'spark'],
@@ -338,6 +340,11 @@ export function App() {
           {seen.has('settings') && (
             <div className="page" hidden={page !== 'settings'}>
               <Settings />
+            </div>
+          )}
+          {seen.has('conquest') && (
+            <div className="page" hidden={page !== 'conquest'}>
+              <Conquest account={account} spectating={spectating} />
             </div>
           )}
           {seen.has('forge') && (

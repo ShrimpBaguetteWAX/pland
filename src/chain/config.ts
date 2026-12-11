@@ -56,6 +56,8 @@ export const CONTRACTS = {
   SIEGE: 'siege.pdef',
   /** Nanites: materials refined into nanites (NFT transfer, memo "refine"), spent to restore divisions' wear. */
   NANITES: 'nanites.pdef',
+  /** Conquest: the season-long fight over the six planets' sectors. */
+  CONQUEST: 'conq.pdef',
   /** Alien Worlds mining: the land a player mines on, and the mine itself. */
   MINING: 'm.federation',
   /** WAX Mission Control's CPU payer, signed first in every mine it makes. */
