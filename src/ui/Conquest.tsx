@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 
 import { conqAttack, conqMove, conqRepair } from '@/chain/actions/conq'
-import { PAYOUT_HOURS_UTC, PLANETS, ROADS, SECTOR_KINDS, useConquest, useConquestSpend, useConquestWear, type Conquest as CqData, type CqDivision } from '@/data/conquest'
+import { PAYOUT_HOURS_UTC, PLANETS, ROADS, SECTOR_KINDS, useConquest, useConquestSpend, useConquestWear, type Conquest as CqData, type CqDivision, type CqSpend } from '@/data/conquest'
 import { queryClient } from '@/data/queryClient'
 import { formatNumber } from '@/lib/format'
 import { useTransaction } from '@/wallet/useTransaction'
@@ -282,7 +282,7 @@ export function Conquest({ account, spectating }: { account: string; spectating:
     <section className="cq">
       <nav className="cq__views" aria-label="Conquest views">
         <button type="button" className={view === 'board' ? 'is-on' : ''} aria-pressed={view === 'board'} onClick={() => setView('board')}>Board</button>
-        <button type="button" className={view === 'spent' ? 'is-on' : ''} aria-pressed={view === 'spent'} onClick={() => setView('spent')}>DEF spent</button>
+        <button type="button" className={view === 'spent' ? 'is-on' : ''} aria-pressed={view === 'spent'} onClick={() => setView('spent')}>Spent &amp; earned</button>
       </nav>
       {view === 'spent' ? <Spent data={data} account={account} /> : (<>
       <header className="cq__top">
@@ -406,54 +406,70 @@ export function Conquest({ account, spectating }: { account: string; spectating:
   )
 }
 
-/** DEF each player paid into this season: enrolments, moves, forts and alliances. */
+const EARN = [['WAX', 'WAX', 2], ['TLM', 'TLM', 2], ['NANITE', 'Nanites', 0]] as const
+type SpendSort = 'def' | 'WAX' | 'TLM' | 'NANITE'
+
+/** Per player this season: DEF paid in (enrolments, moves, forts, alliances) against what it earned, claimed or not. */
 function Spent({ data, account }: { data: CqData; account: string }) {
   const q = useConquestSpend(data.season)
+  const [sort, setSort] = useState<SpendSort>('def')
   const tagOf = new Map<string, string>()
   for (const a of data.alliances) for (const o of a.members) tagOf.set(o, a.tag)
   const mine = tagOf.get(account) ?? ''
   const side = (o: string) => (o === account ? 'me' : mine && tagOf.get(o) === mine ? 'us' : tagOf.get(o) ? 'foe' : 'solo')
-  const rows = q.data ?? []
-  const total = rows.reduce((t, r) => t + r.total, 0)
-  const top = rows[0]?.total || 1
+  const val = (r: CqSpend, k: SpendSort) => (k === 'def' ? r.total : (r.earned?.[k] ?? 0))
+  const rows = [...(q.data ?? [])].sort((x, y) => val(y, sort) - val(x, sort) || x.owner.localeCompare(y.owner))
+  const sum = (k: SpendSort) => rows.reduce((t, r) => t + val(r, k), 0)
   const teams = new Map<string, number>()
   for (const r of rows) { const k = tagOf.get(r.owner) ?? ''; teams.set(k, (teams.get(k) ?? 0) + r.total) }
-  const cell = (v: number, n: number) => (v ? <>{n0(v)}{n !== v && <small> · {n}</small>}</> : <span className="cq__nil">–</span>)
+  const parts = (r: CqSpend) => (['enroll', 'move', 'fort', 'ally'] as const).filter((k) => r.by[k]).map((k) => `${n0(r.by[k])} ${{ enroll: 'enrol', move: 'moves', fort: 'forts', ally: 'alliance' }[k]}`).join(' · ')
+  const head = (k: SpendSort, text: string) => (
+    <th className="r" aria-sort={sort === k ? 'descending' : 'none'}>
+      <button type="button" className={`cq__sort ${sort === k ? 'is-on' : ''}`} onClick={() => setSort(k)}>{text}{sort === k ? ' ↓' : ''}</button>
+    </th>
+  )
   if (q.isLoading) return <p className="cq__note">Reading the season's payments…</p>
   if (q.isError) return <p className="cq__note">History nodes did not answer. It tries again in two minutes.</p>
   return (
     <div className="cq__box cq__spent">
-      <div className="cq__spenthead">
-        <span><small>Season {data.season.id} · {rows.length} players</small><b className="num">{n0(total)} DEF</b></span>
-        <span className="cq__teams num">
-          {[...teams].sort((a, b) => b[1] - a[1]).map(([k, v]) => (
-            <span key={k || '-'}><span className={`cq__tag ${k ? (k === mine ? 'us' : 'foe') : 'solo'}`}>{k || 'no alliance'}</span> {n0(v)}</span>
+      <div className="cq__spenthead num">
+        <span><small>Season {data.season.id} · spent</small><b>{n0(sum('def'))} DEF</b></span>
+        {EARN.map(([k, name, dp]) => (
+          <span key={k}><small>earned</small><b>{formatNumber(sum(k), dp)} {name}</b></span>
+        ))}
+        <span className="cq__teams">
+          {[...teams].sort((x, y) => y[1] - x[1]).map(([k, v]) => (
+            <span key={k || '-'}><span className={`cq__tag ${k ? (k === mine ? 'us' : 'foe') : 'solo'}`}>{k || 'no alliance'}</span> {n0(v)} DEF</span>
           ))}
         </span>
       </div>
       <div className="cq__scroll">
         <table className="cq__table cq__spendtab">
           <thead>
-            <tr><th className="r">#</th><th>Player</th><th className="r">Enrol</th><th className="r">Moves</th><th className="r">Forts</th><th className="r">Alliance</th><th className="r">Total</th><th /></tr>
+            <tr><th className="r">#</th><th>Player</th>{head('def', 'DEF spent')}{EARN.map(([k, name]) => <Fragment key={k}>{head(k, name)}</Fragment>)}</tr>
           </thead>
           <tbody>
             {rows.map((r, i) => (
               <tr key={r.owner} className={r.owner === account ? 'me' : ''}>
                 <td className="r num">{i + 1}</td>
                 <td><span className={`cq__tag ${side(r.owner)}`}>{tagOf.get(r.owner) ?? '–'}</span> {r.owner}</td>
-                <td className="r num">{cell(r.by.enroll, r.count.enroll)}</td>
-                <td className="r num">{cell(r.by.move, r.count.move)}</td>
-                <td className="r num">{cell(r.by.fort, r.count.fort)}</td>
-                <td className="r num">{cell(r.by.ally, r.count.ally)}</td>
-                <td className="r num"><b>{n0(r.total)}</b></td>
-                <td className="cq__barcell"><span className="cq__bar"><i className={side(r.owner)} style={{ width: `${(r.total / top) * 100}%` }} /></span></td>
+                <td className="r num"><b>{r.total ? n0(r.total) : '–'}</b>{r.total > 0 && <small className="cq__sub">{parts(r)}</small>}</td>
+                {EARN.map(([k, , dp]) => {
+                  const e = r.earned?.[k] ?? 0, open = r.unclaimed?.[k] ?? 0
+                  return (
+                    <td key={k} className="r num">
+                      {e ? formatNumber(e, dp) : <span className="cq__nil">–</span>}
+                      {open > 0 && <small className="cq__sub cq__open">{open >= e ? 'all unclaimed' : `${formatNumber(open, dp)} unclaimed`}</small>}
+                    </td>
+                  )
+                })}
               </tr>
             ))}
-            {!rows.length && <tr><td colSpan={8} className="cq__note">Nobody has paid anything yet this season.</td></tr>}
+            {!rows.length && <tr><td colSpan={6} className="cq__note">Nobody has paid or earned anything yet this season.</td></tr>}
           </tbody>
         </table>
       </div>
-      <p className="cq__foot">Amounts in DEF; the small number is how many orders, where it differs. Paid from the in-game balance; the contract counts {n0(data.season.burned)} DEF burned this season.</p>
+      <p className="cq__foot">Earned counts every payout this season, claimed or not. DEF is paid from the in-game balance; the contract counts {n0(data.season.burned)} DEF burned this season.</p>
     </div>
   )
 }
