@@ -407,3 +407,5 @@
 .cq__sort { all: unset; cursor: pointer; color: var(--faint); }
 .cq__sort.is-on { color: var(--ink); font-weight: 700; }
 .cq__sort:focus-visible { outline: 2px solid var(--me); outline-offset: 2px; }
+.cq__plus { color: var(--good); }
+.cq__minus { color: var(--foe); }

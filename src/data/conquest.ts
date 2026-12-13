@@ -166,6 +166,9 @@ export interface CqSpend {
   /** Earned this season, claimed or not, and the part still unclaimed: TLM, NANITE, WAX. */
   earned: Record<string, number>
   unclaimed: Record<string, number>
+  /** Nanites spent repairing divisions enrolled in Conquest (repairs of mission divisions not counted), and how many repairs. */
+  repairNanites: number
+  repairs: number
 }
 
 /**
@@ -177,7 +180,17 @@ async function fetchSpend(seasonId: number, startAt: number): Promise<CqSpend[]>
   // What each commander earned (claimed or not) and still has to claim, by the contract's own count.
   const commanders = await getRows<{ owner: string; earned: string[]; claimable: string[] }>({ code: CONTRACTS.CONQUEST, scope: scopeOf(seasonId), table: 'commanders', limit: 1000 })
   const byToken = (list: string[]) => Object.fromEntries(list.map((v) => { const a = asset(v); return [a.symbol, a.amount] }))
-  const acts = await getActions('core.pdef', { filter: 'core.pdef:spendbal', after: new Date(startAt - 60_000).toISOString() }, 60)
+  const after = new Date(startAt - 60_000).toISOString()
+  // Conquest repairs: conq.pdef::repair calls nanites.pdef::restorefor, then logrestore logs what was
+  // really charged. Mission repairs go through restore and never through restorefor, so matching the
+  // logs to restorefor (same transaction, owner and division) keeps only the Conquest ones.
+  const [acts, fors, logs] = await Promise.all([
+    getActions('core.pdef', { filter: 'core.pdef:spendbal', after }, 60),
+    getActions(CONTRACTS.NANITES, { filter: `${CONTRACTS.NANITES}:restorefor`, after }, 20),
+    getActions(CONTRACTS.NANITES, { filter: `${CONTRACTS.NANITES}:logrestore`, after }, 60)
+  ])
+  const keyOf = (trx: string, d: Record<string, unknown>) => `${trx}:${String(d.owner)}:${String(d.division_id)}`
+  const conquestRepairs = new Set(fors.map((a) => keyOf(a.trx_id, a.act.data)))
   const per = new Map<string, CqSpend>()
   for (const a of acts) {
     const d = a.act.data as { owner?: string; quantity?: string; recipient?: string; memo?: string }
@@ -192,6 +205,14 @@ async function fetchSpend(seasonId: number, startAt: number): Promise<CqSpend[]>
     p.count[k]++
     per.set(d.owner, p)
   }
+  for (const a of logs) {
+    const d = a.act.data as { owner?: string; amount?: string | number }
+    if (!d.owner || !conquestRepairs.has(keyOf(a.trx_id, a.act.data))) continue
+    const p = per.get(d.owner) ?? blank(d.owner)
+    p.repairNanites += Number(d.amount) / 1000
+    p.repairs++
+    per.set(d.owner, p)
+  }
   for (const c of commanders) {
     const p = per.get(c.owner) ?? blank(c.owner)
     p.earned = byToken(c.earned)
@@ -201,15 +222,15 @@ async function fetchSpend(seasonId: number, startAt: number): Promise<CqSpend[]>
   return [...per.values()].sort((a, b) => b.total - a.total || a.owner.localeCompare(b.owner))
 }
 
-const blank = (owner: string): CqSpend => ({ owner, total: 0, by: { enroll: 0, move: 0, fort: 0, ally: 0 }, count: { enroll: 0, move: 0, fort: 0, ally: 0 }, earned: {}, unclaimed: {} })
+const blank = (owner: string): CqSpend => ({ owner, total: 0, by: { enroll: 0, move: 0, fort: 0, ally: 0 }, count: { enroll: 0, move: 0, fort: 0, ally: 0 }, earned: {}, unclaimed: {}, repairNanites: 0, repairs: 0 })
 
-/** Read again every 2 minutes while the page is open. */
+/** Read again every 5 minutes while the page is open. */
 export function useConquestSpend(season: CqSeason | undefined): UseQueryResult<CqSpend[]> {
   return useQuery({
-    queryKey: ['conquest-spend', 2, season?.id],
+    queryKey: ['conquest-spend', 3, season?.id],
     enabled: !!season?.startAt,
-    staleTime: 60_000,
-    refetchInterval: 120_000,
+    staleTime: 2 * 60_000,
+    refetchInterval: 5 * 60_000,
     queryFn: () => fetchSpend(season!.id, season!.startAt)
   })
 }

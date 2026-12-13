@@ -4,6 +4,9 @@ import { conqAttack, conqMove, conqRepair } from '@/chain/actions/conq'
 import { PAYOUT_HOURS_UTC, PLANETS, ROADS, SECTOR_KINDS, useConquest, useConquestSpend, useConquestWear, type Conquest as CqData, type CqDivision, type CqSpend } from '@/data/conquest'
 import { queryClient } from '@/data/queryClient'
 import { formatNumber } from '@/lib/format'
+import { useSwapPools } from '@/data/market'
+import { useNanitePrice } from '@/data/nanites'
+import { midPrice, type Pool } from '@/lib/pool'
 import { useTransaction } from '@/wallet/useTransaction'
 
 import '../styles/conquest.css'
@@ -407,69 +410,95 @@ export function Conquest({ account, spectating }: { account: string; spectating:
 }
 
 const EARN = [['WAX', 'WAX', 2], ['TLM', 'TLM', 2], ['NANITE', 'Nanites', 0]] as const
-type SpendSort = 'def' | 'WAX' | 'TLM' | 'NANITE'
+type SpendSort = 'net' | 'def' | 'nan' | 'WAX' | 'TLM' | 'NANITE'
 
-/** Per player this season: DEF paid in (enrolments, moves, forts, alliances) against what it earned, claimed or not. */
+/** Today's rates into TLM: WAX and DEF from the Alcor pools, Nanites at the cheapest refinery listing. */
+interface Rates { wax: number; def: number; nanite: number; waxPerNanite: number }
+function useRates(): Rates | null {
+  const pools = useSwapPools().data
+  const { price } = useNanitePrice()
+  if (!pools || !price) return null
+  const waxPer = (pool: Pool, sym: string) => (pool.a.symbol === sym ? midPrice(pool) : 1 / midPrice(pool))
+  const wax = 1 / waxPer(pools.tlm, 'TLM')
+  const def = pools.tlmdef.a.symbol === 'DEF' ? midPrice(pools.tlmdef) : 1 / midPrice(pools.tlmdef)
+  return { wax, def, nanite: price.waxPerNanite * wax, waxPerNanite: price.waxPerNanite }
+}
+
+/** Per player this season: DEF and Nanites paid in against what it earned (claimed or not), all in TLM at today's rates. */
 function Spent({ data, account }: { data: CqData; account: string }) {
   const q = useConquestSpend(data.season)
-  const [sort, setSort] = useState<SpendSort>('def')
+  const r8 = useRates()
+  const [sort, setSort] = useState<SpendSort>('net')
   const tagOf = new Map<string, string>()
   for (const a of data.alliances) for (const o of a.members) tagOf.set(o, a.tag)
   const mine = tagOf.get(account) ?? ''
   const side = (o: string) => (o === account ? 'me' : mine && tagOf.get(o) === mine ? 'us' : tagOf.get(o) ? 'foe' : 'solo')
-  const val = (r: CqSpend, k: SpendSort) => (k === 'def' ? r.total : (r.earned?.[k] ?? 0))
+  const earnedTlm = (r: CqSpend) => (r8 ? (r.earned?.TLM ?? 0) + (r.earned?.WAX ?? 0) * r8.wax + (r.earned?.NANITE ?? 0) * r8.nanite : 0)
+  const spentTlm = (r: CqSpend) => (r8 ? r.total * r8.def + (r.repairNanites ?? 0) * r8.nanite : 0)
+  const net = (r: CqSpend) => earnedTlm(r) - spentTlm(r)
+  const val = (r: CqSpend, k: SpendSort) => (k === 'net' ? net(r) : k === 'def' ? r.total : k === 'nan' ? (r.repairNanites ?? 0) : (r.earned?.[k] ?? 0))
   const rows = [...(q.data ?? [])].sort((x, y) => val(y, sort) - val(x, sort) || x.owner.localeCompare(y.owner))
   const sum = (k: SpendSort) => rows.reduce((t, r) => t + val(r, k), 0)
-  const teams = new Map<string, number>()
-  for (const r of rows) { const k = tagOf.get(r.owner) ?? ''; teams.set(k, (teams.get(k) ?? 0) + r.total) }
   const parts = (r: CqSpend) => (['enroll', 'move', 'fort', 'ally'] as const).filter((k) => r.by[k]).map((k) => `${n0(r.by[k])} ${{ enroll: 'enrol', move: 'moves', fort: 'forts', ally: 'alliance' }[k]}`).join(' · ')
+  const signed = (v: number) => `${v >= 0 ? '+' : '−'}${n0(Math.abs(v))}`
   const head = (k: SpendSort, text: string) => (
     <th className="r" aria-sort={sort === k ? 'descending' : 'none'}>
       <button type="button" className={`cq__sort ${sort === k ? 'is-on' : ''}`} onClick={() => setSort(k)}>{text}{sort === k ? ' ↓' : ''}</button>
     </th>
   )
-  if (q.isLoading) return <p className="cq__note">Reading the season's payments…</p>
-  if (q.isError) return <p className="cq__note">History nodes did not answer. It tries again in two minutes.</p>
+  if (q.isLoading) return <p className="cq__note">Reading the season's payments and repairs…</p>
+  if (q.isError) return <p className="cq__note">History nodes did not answer. It tries again in a few minutes.</p>
+  const total = sum('net')
   return (
     <div className="cq__box cq__spent">
       <div className="cq__spenthead num">
-        <span><small>Season {data.season.id} · spent</small><b>{n0(sum('def'))} DEF</b></span>
-        {EARN.map(([k, name, dp]) => (
-          <span key={k}><small>earned</small><b>{formatNumber(sum(k), dp)} {name}</b></span>
-        ))}
-        <span className="cq__teams">
-          {[...teams].sort((x, y) => y[1] - x[1]).map(([k, v]) => (
-            <span key={k || '-'}><span className={`cq__tag ${k ? (k === mine ? 'us' : 'foe') : 'solo'}`}>{k || 'no alliance'}</span> {n0(v)} DEF</span>
-          ))}
-        </span>
+        <span><small>Season {data.season.id} · all players, in TLM</small><b className={total >= 0 ? 'cq__plus' : 'cq__minus'}>{r8 ? `${signed(total)} TLM` : '…'}</b></span>
+        <span><small>spent</small><b>{n0(sum('def'))} DEF · {formatNumber(sum('nan'), 1)} Nanites</b></span>
+        <span><small>earned</small><b>{EARN.map(([k, name, dp]) => `${formatNumber(sum(k), dp)} ${name}`).join(' · ')}</b></span>
       </div>
       <div className="cq__scroll">
         <table className="cq__table cq__spendtab">
           <thead>
-            <tr><th className="r">#</th><th>Player</th>{head('def', 'DEF spent')}{EARN.map(([k, name]) => <Fragment key={k}>{head(k, name)}</Fragment>)}</tr>
+            <tr>
+              <th className="r">#</th><th>Player</th>{head('net', 'Profit (TLM)')}
+              {head('def', 'DEF spent')}{head('nan', 'Nanites spent')}
+              {EARN.map(([k, name]) => <Fragment key={k}>{head(k, `${name} earned`)}</Fragment>)}
+            </tr>
           </thead>
           <tbody>
-            {rows.map((r, i) => (
-              <tr key={r.owner} className={r.owner === account ? 'me' : ''}>
-                <td className="r num">{i + 1}</td>
-                <td><span className={`cq__tag ${side(r.owner)}`}>{tagOf.get(r.owner) ?? '–'}</span> {r.owner}</td>
-                <td className="r num"><b>{r.total ? n0(r.total) : '–'}</b>{r.total > 0 && <small className="cq__sub">{parts(r)}</small>}</td>
-                {EARN.map(([k, , dp]) => {
-                  const e = r.earned?.[k] ?? 0, open = r.unclaimed?.[k] ?? 0
-                  return (
-                    <td key={k} className="r num">
-                      {e ? formatNumber(e, dp) : <span className="cq__nil">–</span>}
-                      {open > 0 && <small className="cq__sub cq__open">{open >= e ? 'all unclaimed' : `${formatNumber(open, dp)} unclaimed`}</small>}
-                    </td>
-                  )
-                })}
-              </tr>
-            ))}
-            {!rows.length && <tr><td colSpan={6} className="cq__note">Nobody has paid or earned anything yet this season.</td></tr>}
+            {rows.map((r, i) => {
+              const n = net(r)
+              return (
+                <tr key={r.owner} className={r.owner === account ? 'me' : ''}>
+                  <td className="r num">{i + 1}</td>
+                  <td><span className={`cq__tag ${side(r.owner)}`}>{tagOf.get(r.owner) ?? '–'}</span> {r.owner}</td>
+                  <td className="r num">
+                    {r8 ? <b className={n >= 0 ? 'cq__plus' : 'cq__minus'}>{signed(n)}</b> : '…'}
+                    {r8 && <small className="cq__sub">{n0(earnedTlm(r))} in · {n0(spentTlm(r))} out</small>}
+                  </td>
+                  <td className="r num">{r.total ? n0(r.total) : <span className="cq__nil">–</span>}{r.total > 0 && <small className="cq__sub">{parts(r)}</small>}</td>
+                  <td className="r num">{r.repairNanites ? formatNumber(r.repairNanites, 1) : <span className="cq__nil">–</span>}{r.repairs > 0 && <small className="cq__sub">{r.repairs} {r.repairs === 1 ? 'repair' : 'repairs'}</small>}</td>
+                  {EARN.map(([k, , dp]) => {
+                    const e = r.earned?.[k] ?? 0, open = r.unclaimed?.[k] ?? 0
+                    return (
+                      <td key={k} className="r num">
+                        {e ? formatNumber(e, dp) : <span className="cq__nil">–</span>}
+                        {open > 0 && <small className="cq__sub cq__open">{open >= e ? 'all unclaimed' : `${formatNumber(open, dp)} unclaimed`}</small>}
+                      </td>
+                    )
+                  })}
+                </tr>
+              )
+            })}
+            {!rows.length && <tr><td colSpan={8} className="cq__note">Nobody has paid or earned anything yet this season.</td></tr>}
           </tbody>
         </table>
       </div>
-      <p className="cq__foot">Earned counts every payout this season, claimed or not. DEF is paid from the in-game balance; the contract counts {n0(data.season.burned)} DEF burned this season.</p>
+      <p className="cq__foot num">
+        Profit = everything earned this season, claimed or not, minus the DEF and Nanites paid in, all in TLM at today's rates
+        {r8 && <>: 1 WAX = {formatNumber(r8.wax, 2)} TLM and 1 DEF = {formatNumber(r8.def, 3)} TLM on Alcor; 1 Nanite = {formatNumber(r8.waxPerNanite, 3)} WAX at the cheapest refinery listing, so {formatNumber(r8.nanite, 2)} TLM</>}.
+        {' '}Nanites spent counts repairs of Conquest divisions only, not of mission divisions.
+      </p>
     </div>
   )
 }
