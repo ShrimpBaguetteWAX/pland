@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 
 import { conqAttack, conqMove, conqRepair } from '@/chain/actions/conq'
-import { PAYOUT_HOURS_UTC, PLANETS, ROADS, SECTOR_KINDS, useConquest, useConquestWear, type CqDivision } from '@/data/conquest'
+import { PAYOUT_HOURS_UTC, PLANETS, ROADS, SECTOR_KINDS, useConquest, useConquestSpend, useConquestWear, type Conquest as CqData, type CqDivision } from '@/data/conquest'
 import { queryClient } from '@/data/queryClient'
 import { formatNumber } from '@/lib/format'
 import { useTransaction } from '@/wallet/useTransaction'
@@ -77,6 +77,7 @@ export function Conquest({ account, spectating }: { account: string; spectating:
   const [picked, setPicked] = useState<Set<number>>(() => new Set())
   const [mode, setMode] = useState<'move' | 'take' | 'repair' | null>(null)
   const [dest, setDest] = useState<{ planet: number; sector: number } | null>(null)
+  const [view, setView] = useState<'board' | 'spent'>('board')
 
   const allyOf = useMemo(() => {
     const m = new Map<string, string>()
@@ -279,6 +280,11 @@ export function Conquest({ account, spectating }: { account: string; spectating:
 
   return (
     <section className="cq">
+      <nav className="cq__views" aria-label="Conquest views">
+        <button type="button" className={view === 'board' ? 'is-on' : ''} aria-pressed={view === 'board'} onClick={() => setView('board')}>Board</button>
+        <button type="button" className={view === 'spent' ? 'is-on' : ''} aria-pressed={view === 'spent'} onClick={() => setView('spent')}>DEF spent</button>
+      </nav>
+      {view === 'spent' ? <Spent data={data} account={account} /> : (<>
       <header className="cq__top">
         <nav className="cq__planets" aria-label="Planets">
           {PLANETS.map((pl, i) => {
@@ -395,7 +401,60 @@ export function Conquest({ account, spectating }: { account: string; spectating:
           </>
         )}
       </div>
+      </>)}
     </section>
+  )
+}
+
+/** DEF each player paid into this season: enrolments, moves, forts and alliances. */
+function Spent({ data, account }: { data: CqData; account: string }) {
+  const q = useConquestSpend(data.season)
+  const tagOf = new Map<string, string>()
+  for (const a of data.alliances) for (const o of a.members) tagOf.set(o, a.tag)
+  const mine = tagOf.get(account) ?? ''
+  const side = (o: string) => (o === account ? 'me' : mine && tagOf.get(o) === mine ? 'us' : tagOf.get(o) ? 'foe' : 'solo')
+  const rows = q.data ?? []
+  const total = rows.reduce((t, r) => t + r.total, 0)
+  const top = rows[0]?.total || 1
+  const teams = new Map<string, number>()
+  for (const r of rows) { const k = tagOf.get(r.owner) ?? ''; teams.set(k, (teams.get(k) ?? 0) + r.total) }
+  const cell = (v: number, n: number) => (v ? <>{n0(v)}{n !== v && <small> · {n}</small>}</> : <span className="cq__nil">–</span>)
+  if (q.isLoading) return <p className="cq__note">Reading the season's payments…</p>
+  if (q.isError) return <p className="cq__note">History nodes did not answer. It tries again in two minutes.</p>
+  return (
+    <div className="cq__box cq__spent">
+      <div className="cq__spenthead">
+        <span><small>Season {data.season.id} · {rows.length} players</small><b className="num">{n0(total)} DEF</b></span>
+        <span className="cq__teams num">
+          {[...teams].sort((a, b) => b[1] - a[1]).map(([k, v]) => (
+            <span key={k || '-'}><span className={`cq__tag ${k ? (k === mine ? 'us' : 'foe') : 'solo'}`}>{k || 'no alliance'}</span> {n0(v)}</span>
+          ))}
+        </span>
+      </div>
+      <div className="cq__scroll">
+        <table className="cq__table cq__spendtab">
+          <thead>
+            <tr><th className="r">#</th><th>Player</th><th className="r">Enrol</th><th className="r">Moves</th><th className="r">Forts</th><th className="r">Alliance</th><th className="r">Total</th><th /></tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={r.owner} className={r.owner === account ? 'me' : ''}>
+                <td className="r num">{i + 1}</td>
+                <td><span className={`cq__tag ${side(r.owner)}`}>{tagOf.get(r.owner) ?? '–'}</span> {r.owner}</td>
+                <td className="r num">{cell(r.by.enroll, r.count.enroll)}</td>
+                <td className="r num">{cell(r.by.move, r.count.move)}</td>
+                <td className="r num">{cell(r.by.fort, r.count.fort)}</td>
+                <td className="r num">{cell(r.by.ally, r.count.ally)}</td>
+                <td className="r num"><b>{n0(r.total)}</b></td>
+                <td className="cq__barcell"><span className="cq__bar"><i className={side(r.owner)} style={{ width: `${(r.total / top) * 100}%` }} /></span></td>
+              </tr>
+            ))}
+            {!rows.length && <tr><td colSpan={8} className="cq__note">Nobody has paid anything yet this season.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <p className="cq__foot">Amounts in DEF; the small number is how many orders, where it differs. Paid from the in-game balance; the contract counts {n0(data.season.burned)} DEF burned this season.</p>
+    </div>
   )
 }
 

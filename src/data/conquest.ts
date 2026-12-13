@@ -1,6 +1,7 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 
 import { CONTRACTS } from '@/chain/config'
+import { getActions } from '@/chain/history'
 import { getRows } from '@/chain/rpc'
 
 /*
@@ -54,7 +55,11 @@ const asset = (a: string) => { const [v, sym] = a.split(' '); return { amount: N
 export interface CqSeason {
   id: number
   day: number
+  /** When the season was opened (ms): its spending starts here. */
+  startAt: number
   endAt: number
+  /** DEF the season has burned so far, by the contract's own count. */
+  burned: number
   /** What one payout share is worth, per token (TLM, NANITE, WAX). */
   share: Record<string, number>
 }
@@ -101,7 +106,7 @@ export interface Conquest {
 async function fetchConquest(): Promise<Conquest | null> {
   const code = CONTRACTS.CONQUEST
   const [seasons, config] = await Promise.all([
-    getRows<{ season_id: number; status: number; day: number; end_at: string; share_value: string[] }>({ code, scope: code, table: 'seasons' }),
+    getRows<{ season_id: number; status: number; day: number; created_at: string; end_at: string; burned_def: string; share_value: string[] }>({ code, scope: code, table: 'seasons' }),
     getRows<{ pts_share: number }>({ code, scope: code, table: 'config', limit: 1 })
   ])
   // The running season (status 2), else the latest one.
@@ -114,7 +119,7 @@ async function fetchConquest(): Promise<Conquest | null> {
     getRows<{ alliance_id: number; tag: string; ally_name: string; members: string[] }>({ code, scope, table: 'alliances' })
   ])
   return {
-    season: { id, day: Number(s.day), endAt: t(s.end_at) ?? 0, share: Object.fromEntries(s.share_value.map((v) => { const a = asset(v); return [a.symbol, a.amount] })) },
+    season: { id, day: Number(s.day), startAt: t(s.created_at) ?? 0, burned: parseFloat(String(s.burned_def)) || 0, endAt: t(s.end_at) ?? 0, share: Object.fromEntries(s.share_value.map((v) => { const a = asset(v); return [a.symbol, a.amount] })) },
     sectors: sectors.map((x) => ({ planet: Math.floor(Number(x.key) / 8), sector: Number(x.key) % 8, holder: Number(x.occupant) || null, owner: x.owner, fort: Number(x.fort), streak: Number(x.streak), united: !!Number(x.united) })),
     divisions: divisions.map((d) => ({
       cid: Number(d.cid), owner: String(d.owner), id: Number(d.division_id), atk: Number(d.atk), def: Number(d.def), move: Number(d.move), cards: Number(d.cards),
@@ -148,5 +153,49 @@ export function useConquestWear(owners: string[]): UseQueryResult<Map<string, nu
       )
       return new Map(all.flat())
     }
+  })
+}
+
+export type SpendKind = 'enroll' | 'move' | 'fort' | 'ally'
+export interface CqSpend {
+  owner: string
+  total: number
+  by: Record<SpendKind, number>
+  /** How many orders it paid for, per kind. */
+  count: Record<SpendKind, number>
+}
+
+/**
+ * DEF each player spent in this season. Every Conquest fee is paid from the in-game balance through
+ * core.pdef::spendbal to conq.pdef, with the memo "<kind>:<season>" (enroll, move, fort, ally); summed
+ * they match the season's burned_def.
+ */
+async function fetchSpend(seasonId: number, startAt: number): Promise<CqSpend[]> {
+  const acts = await getActions('core.pdef', { filter: 'core.pdef:spendbal', after: new Date(startAt - 60_000).toISOString() }, 60)
+  const per = new Map<string, CqSpend>()
+  for (const a of acts) {
+    const d = a.act.data as { owner?: string; quantity?: string; recipient?: string; memo?: string }
+    if (d.recipient !== CONTRACTS.CONQUEST || !d.owner) continue
+    const [kind, sid] = String(d.memo ?? '').split(':')
+    if (Number(sid) !== seasonId) continue
+    const k = (['enroll', 'move', 'fort', 'ally'].includes(kind) ? kind : 'move') as SpendKind
+    const amt = parseFloat(String(d.quantity)) || 0
+    const p = per.get(d.owner) ?? { owner: d.owner, total: 0, by: { enroll: 0, move: 0, fort: 0, ally: 0 }, count: { enroll: 0, move: 0, fort: 0, ally: 0 } }
+    p.total += amt
+    p.by[k] += amt
+    p.count[k]++
+    per.set(d.owner, p)
+  }
+  return [...per.values()].sort((a, b) => b.total - a.total || a.owner.localeCompare(b.owner))
+}
+
+/** Read again every 2 minutes while the page is open. */
+export function useConquestSpend(season: CqSeason | undefined): UseQueryResult<CqSpend[]> {
+  return useQuery({
+    queryKey: ['conquest-spend', season?.id],
+    enabled: !!season?.startAt,
+    staleTime: 60_000,
+    refetchInterval: 120_000,
+    queryFn: () => fetchSpend(season!.id, season!.startAt)
   })
 }
