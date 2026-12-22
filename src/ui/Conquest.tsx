@@ -9,6 +9,8 @@ import { useNanitePrice } from '@/data/nanites'
 import { midPrice, type Pool } from '@/lib/pool'
 import { useTransaction } from '@/wallet/useTransaction'
 
+import { ConquestChart } from './ConquestChart'
+
 import '../styles/conquest.css'
 
 /*
@@ -147,7 +149,7 @@ export function Conquest({ account, spectating }: { account: string; spectating:
 
   // ---- what needs you, per sector ----
   const needs: Need[] = useMemo(() => {
-    if (!data) return []
+    if (!data || data.places.length) return []
     const out: Need[] = []
     for (let k = 1; k < 7; k++) {
       const h = holderOf(k)
@@ -280,6 +282,8 @@ export function Conquest({ account, spectating }: { account: string; spectating:
     const ord = (a: Div, b: Div) => rank[side(a)] - rank[side(b)] || a.cid - b.cid
     return [['Holding', h ? [h] : []], ['On the sector', here(open).filter((d) => d !== h).sort(ord)], ['On the way', coming(open).sort((a, b) => (a.arriveAt ?? 0) - (b.arriveAt ?? 0))], ['Leaving', leaving(open)]] as [string, Div[]][]
   })()
+
+  if (data.places.length && view === 'board') return <ConquestChart data={data} account={account} spectating={spectating} onSpent={() => setView('spent')} />
 
   return (
     <section className="cq">

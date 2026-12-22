@@ -54,6 +54,10 @@ const asset = (a: string) => { const [v, sym] = a.split(' '); return { amount: N
 
 export interface CqSeason {
   id: number
+  /** 0 draft, 1 enrolling, 2 running, 3 closed. */
+  status: number
+  /** When the fighting starts (ms). */
+  opensAt: number
   day: number
   /** When the season was opened (ms): its spending starts here. */
   startAt: number
@@ -62,6 +66,24 @@ export interface CqSeason {
   burned: number
   /** What one payout share is worth, per token (TLM, NANITE, WAX). */
   share: Record<string, number>
+  /** Seasons on the 40-place boards price a share per planet: index by planet, then token. */
+  shareByPlanet: Record<string, number>[] | null
+}
+/**
+ * One place of a 40-place board (season 3 on). Each planet has 40 places in seven halls: the hall
+ * numbers are the old seven sectors (0 spaceport, 1-2 outposts, 3 crossroads, 4-5 mines, 6 capital),
+ * and one place of each hall is its seat (more shares, more cards). x/y are on a 1530 × 1040 chart.
+ */
+export interface CqPlace {
+  planet: number
+  id: number
+  hall: number
+  seat: boolean
+  shares: number
+  cap: number
+  x: number
+  y: number
+  steps: number[]
 }
 export interface CqSector {
   planet: number
@@ -99,6 +121,10 @@ export interface Conquest {
   sectors: CqSector[]
   divisions: CqDivision[]
   alliances: CqAlliance[]
+  /** The 40-place boards, when the contract has them (empty on the old seven-sector boards). */
+  places: CqPlace[]
+  /** Which token each hall pays (index into TLM, NANITE, WAX). */
+  hallToken: number[]
   /** Points per payout share, and the cards over which nobody may attack a sector, by sector number. */
   ptsShare: number
 }
@@ -106,11 +132,13 @@ export interface Conquest {
 async function fetchConquest(): Promise<Conquest | null> {
   const code = CONTRACTS.CONQUEST
   const [seasons, config] = await Promise.all([
-    getRows<{ season_id: number; status: number; day: number; created_at: string; end_at: string; burned_def: string; share_value: string[] }>({ code, scope: code, table: 'seasons' }),
-    getRows<{ pts_share: number }>({ code, scope: code, table: 'config', limit: 1 })
+    getRows<{ season_id: number; status: number; day: number; start_at: string; created_at: string; end_at: string; burned_def: string; share_value: string[] }>({ code, scope: code, table: 'seasons' }),
+    getRows<{ pts_share: number; sector_token: number[] }>({ code, scope: code, table: 'config', limit: 1 })
   ])
-  // The running season (status 2), else the latest one.
-  const s = [...seasons].sort((a, b) => Number(b.season_id) - Number(a.season_id)).find((x) => Number(x.status) === 2) ?? seasons.at(-1)
+  const placeRows = await getRows<{ continent: number; id: number; hall: number; seat: number; shares: number; max_cards: number; x: number; y: number; steps: number[] }>({ code, scope: code, table: 'places', limit: 1000 }).catch(() => [])
+  // The running season (status 2), else the newest that is not closed (enrolling), else the latest.
+  const byNew = [...seasons].sort((a, b) => Number(b.season_id) - Number(a.season_id))
+  const s = byNew.find((x) => Number(x.status) === 2) ?? byNew.find((x) => Number(x.status) !== 3) ?? byNew[0]
   if (!s) return null
   const id = Number(s.season_id), scope = scopeOf(id)
   const [sectors, divisions, alliances] = await Promise.all([
@@ -118,13 +146,26 @@ async function fetchConquest(): Promise<Conquest | null> {
     getRows<Record<string, string | number>>({ code, scope, table: 'cdivisions' }),
     getRows<{ alliance_id: number; tag: string; ally_name: string; members: string[] }>({ code, scope, table: 'alliances' })
   ])
+  const places: CqPlace[] = placeRows.map((p) => ({ planet: Number(p.continent), id: Number(p.id), hall: Number(p.hall), seat: !!Number(p.seat), shares: Number(p.shares), cap: Number(p.max_cards), x: Number(p.x), y: Number(p.y), steps: p.steps.map(Number) }))
+  const divs = divisions.map((d) => ({
+    cid: Number(d.cid), owner: String(d.owner), id: Number(d.division_id), atk: Number(d.atk), def: Number(d.def), move: Number(d.move), cards: Number(d.cards),
+    state: Number(d.state), planet: Number(d.continent), sector: Number(d.sector), toPlanet: Number(d.to_continent), toSector: Number(d.to_sector), arriveAt: t(String(d.arrive_at))
+  }))
+  // Share values: one per token, or one per token and planet on the 40-place seasons (planet-major).
+  const shares = s.share_value.map(asset)
+  const shareByPlanet = shares.length >= 18 ? PLANETS.map((_, i) => Object.fromEntries(shares.slice(i * 3, i * 3 + 3).map((a) => [a.symbol, a.amount]))) : null
+  // Where a sector is: on the 40-place boards, read from the division holding it (the key packs the
+  // planet and the place; the occupant says it plainly), else the old key planet × 8 + sector.
+  const where = (key: number, occupant: number) => {
+    const d = places.length ? divs.find((x) => x.cid === occupant) : undefined
+    return d ? { planet: d.planet, sector: d.sector } : places.length ? { planet: Math.floor(key / 64), sector: key % 64 } : { planet: Math.floor(key / 8), sector: key % 8 }
+  }
   return {
-    season: { id, day: Number(s.day), startAt: t(s.created_at) ?? 0, burned: parseFloat(String(s.burned_def)) || 0, endAt: t(s.end_at) ?? 0, share: Object.fromEntries(s.share_value.map((v) => { const a = asset(v); return [a.symbol, a.amount] })) },
-    sectors: sectors.map((x) => ({ planet: Math.floor(Number(x.key) / 8), sector: Number(x.key) % 8, holder: Number(x.occupant) || null, owner: x.owner, fort: Number(x.fort), streak: Number(x.streak), united: !!Number(x.united) })),
-    divisions: divisions.map((d) => ({
-      cid: Number(d.cid), owner: String(d.owner), id: Number(d.division_id), atk: Number(d.atk), def: Number(d.def), move: Number(d.move), cards: Number(d.cards),
-      state: Number(d.state), planet: Number(d.continent), sector: Number(d.sector), toPlanet: Number(d.to_continent), toSector: Number(d.to_sector), arriveAt: t(String(d.arrive_at))
-    })),
+    season: { id, status: Number(s.status), opensAt: t(s.start_at) ?? 0, day: Number(s.day), startAt: t(s.created_at) ?? 0, burned: parseFloat(String(s.burned_def)) || 0, endAt: t(s.end_at) ?? 0, share: Object.fromEntries(shares.slice(0, 3).map((a) => [a.symbol, a.amount])), shareByPlanet },
+    sectors: sectors.map((x) => ({ ...where(Number(x.key), Number(x.occupant)), holder: Number(x.occupant) || null, owner: x.owner, fort: Number(x.fort), streak: Number(x.streak), united: !!Number(x.united) })),
+    divisions: divs,
+    places,
+    hallToken: (config[0]?.sector_token ?? [0, 0, 0, 0, 1, 1, 2]).map(Number),
     alliances: alliances.map((a) => ({ id: Number(a.alliance_id), tag: a.tag, name: a.ally_name, members: a.members })),
     ptsShare: Number(config[0]?.pts_share ?? 4)
   }
@@ -232,5 +273,40 @@ export function useConquestSpend(season: CqSeason | undefined): UseQueryResult<C
     staleTime: 2 * 60_000,
     refetchInterval: 5 * 60_000,
     queryFn: () => fetchSpend(season!.id, season!.startAt)
+  })
+}
+
+export interface CqMe {
+  /** May this account enrol: the entry gate is 0 nobody, 1 testers only, 2 everyone. */
+  allowed: boolean
+  gate: number
+  /** What the season owes you right now, by token. */
+  claimable: Record<string, number>
+  points: number
+}
+
+/** Your commander row in the season and whether the entry gate lets you in. */
+export function useConquestMe(seasonId: number | undefined, account: string | null): UseQueryResult<CqMe> {
+  return useQuery({
+    queryKey: ['conquest-me', seasonId, account],
+    enabled: !!seasonId && !!account,
+    staleTime: 20_000,
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      const code = CONTRACTS.CONQUEST
+      const [access, tester, me] = await Promise.all([
+        getRows<{ mode: number }>({ code, scope: code, table: 'access', limit: 1 }).catch(() => []),
+        getRows<{ account: string }>({ code, scope: code, table: 'testers', lower_bound: account!, upper_bound: account!, limit: 1 }).catch(() => []),
+        getRows<{ owner: string; points: number; claimable: string[] }>({ code, scope: scopeOf(seasonId!), table: 'commanders', lower_bound: account!, upper_bound: account!, limit: 1 }).catch(() => [])
+      ])
+      const gate = access[0] ? Number(access[0].mode) : 1
+      const row = me.find((r) => r.owner === account)
+      return {
+        gate,
+        allowed: gate === 2 || (gate === 1 && tester.some((r) => r.account === account)),
+        claimable: Object.fromEntries((row?.claimable ?? []).map((v) => { const x = asset(v); return [x.symbol, x.amount] })),
+        points: Number(row?.points ?? 0)
+      }
+    }
   })
 }

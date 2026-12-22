@@ -25,3 +25,17 @@ export const conqAttack = (a: string, p: string, seasonId: number, cid: number) 
 /** Repairs a division at a spaceport: `amount` in thousandths of a nanite; the contract takes only what the wear needs. */
 export const conqRepair = (a: string, p: string, seasonId: number, cid: number, amount: number) =>
   order('repair', a, p, { season_id: seasonId, cid, amount })
+
+/** Enrolls a division at a planet's spaceport (10 DEF from the in-game balance); the division stays locked for the season. */
+export const conqEnroll = (a: string, p: string, seasonId: number, divisionId: number, planet: number) =>
+  order('enroll', a, p, { season_id: seasonId, division_id: divisionId, continent: planet })
+
+/** Takes a division out of the season, back to the army. */
+export const conqWithdraw = (a: string, p: string, seasonId: number, cid: number) => order('withdraw', a, p, { season_id: seasonId, cid })
+
+/** Raises the fort of a place you hold by one level (15 DEF): +10 % DEF a level for its holder. */
+export const conqFortify = (a: string, p: string, seasonId: number, planet: number, sector: number) =>
+  order('fortify', a, p, { season_id: seasonId, continent: planet, sector })
+
+/** Claims everything the season owes you: TLM and WAX to the in-game balance, Nanites to the stock. */
+export const conqClaim = (a: string, p: string, seasonId: number) => order('claim', a, p, { season_id: seasonId })
