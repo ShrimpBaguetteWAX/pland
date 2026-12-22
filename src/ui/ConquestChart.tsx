@@ -193,7 +193,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     const pl = placeOf(id)
     if (!pl || pl.hall === 0) return ''
     if (d.down) return '0 integrity'
-    if (pl.cap && d.cards > pl.cap) return `${d.cards} {d.cards === 1 ? "card" : "cards"}, max ${pl.cap}`
+    if (pl.cap && d.cards > pl.cap) return `${d.cards} ${d.cards === 1 ? 'card' : 'cards'}, max ${pl.cap}`
     const h = holderOf(id)
     if (h && h !== d && team(h) === team(d)) return 'allied place'
     return ''
@@ -276,6 +276,18 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const yours = places.filter((pl) => holderOf(pl.id)?.mine && linked(pl.id))
   const yourPay = TOKENS.map((tok) => [tok, yours.reduce((s, pl) => s + (pay(pl)?.tok === tok ? pay(pl)!.amount : 0), 0)] as const).filter(([, v]) => v > 0)
 
+  /** Who holds how much of this planet: places, linked places, seats and what the linked ones pay. */
+  const control = (['me', 'us', 'foe', 'solo'] as Side[]).map((sd) => {
+    const held = places.filter((pl) => { const h = holderOf(pl.id); return h && side(h) === sd })
+    const on = held.filter((pl) => linked(pl.id))
+    const pays = TOKENS.map((tok) => [tok, on.reduce((s, pl) => s + (pay(pl)?.tok === tok ? pay(pl)!.amount : 0), 0)] as const).filter(([, v]) => v > 0)
+    const tags = sd === 'foe' ? [...new Set(held.map((pl) => holderOf(pl.id)!.ally))] : []
+    return { sd, held, on, pays, seats: held.filter((pl) => pl.seat).map(nameOf), tags }
+  })
+  const anyHeld = control.some((c) => c.held.length > 0)
+  const ctrlName = { me: 'You', us: myAlly ? `${myAlly} · your alliance` : 'Your alliance', foe: 'Other alliances', solo: 'No alliance' }
+  const kshort = (v: number) => (v >= 10000 ? `${Math.round(v / 1000)}k` : v >= 1000 ? `${(v / 1000).toFixed(1).replace('.0', '')}k` : String(v))
+
   // ---- the chart's roads and routes ----
   const roads = useMemo(() => {
     const out: [CqPlace, CqPlace][] = []
@@ -340,6 +352,21 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
         })}
       </nav>
 
+      {anyHeld && (
+        <div className="cqc__ctrl" aria-label={`Control of ${PLANETS[p].name}`}>
+          {control.filter((c) => c.held.length || c.sd === 'me').map((c) => (
+            <div key={c.sd} style={{ ['--c' as string]: SIDE_COLOR[c.sd] }}>
+              <b>{ctrlName[c.sd]}{c.tags.length ? ` (${c.tags.join(', ')})` : ''}</b>
+              <span>{c.held.length} <small>{c.held.length === 1 ? 'place' : 'places'} · {c.on.length} linked</small></span>
+              <small>
+                {c.seats.length ? `Seats: ${c.seats.join(', ')}` : 'No seat'}
+                {c.held.length ? (c.pays.length ? ` · pays ${c.pays.map(([k, v]) => `${formatNumber(v, 3)} ${TOKEN_NAME[k]}`).join(' + ')}` : ' · cut off, pays nothing') : ''}
+              </small>
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="cqc__body">
         <div className="cqc__scroll">
           <div className="cqc__chart" role="group" aria-label={`${PLANETS[p].name}: 40 places`}>
@@ -394,7 +421,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
               return (
                 <div
                   key={pl.id}
-                  className={`cqc__pin is-${kind} ${pl.seat ? 'is-seat' : ''} ${h ? `held-${side(h)}` : ''} ${sel === pl.id ? 'is-sel' : ''} ${isTarget ? 'is-target' : ''} ${flip ? 'is-below' : ''}`}
+                  className={`cqc__pin is-${kind} ${pl.seat ? 'is-seat' : ''} ${h ? `held-${side(h)}` : ''} ${sel === pl.id ? 'is-sel' : ''} ${isTarget ? 'is-target' : ''} ${flip ? 'is-below' : ''} ${pl.x > 1180 ? 'is-left' : ''} ${pl.y > 930 ? 'is-up' : ''}`}
                   style={pct(pl)}
                 >
                   <button
@@ -411,14 +438,25 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d={GLYPH[kind]} /></svg>
                     {n > 0 && <span className={`cqc__count ${mineHere ? 'is-me' : ''}`}>+{n}</span>}
                     {h?.down && <span className="cqc__zero">0</span>}
+                    {h && !h.mine && <span className="cqc__tag">{h.ally || '—'}</span>}
                   </button>
+                  {h && (() => {
+                    const fd = Math.floor(h.def * (1 + 0.1 * fortOf(pl.id)))
+                    return (
+                      <span className={`cqc__str ${fortOf(pl.id) ? 'is-fort' : ''}`} title={`DEF with fort ${n0(fd)} · ATK ${n0(h.atk)} · integrity ${h.pct} %${fortOf(pl.id) ? ` · fort ${fortOf(pl.id)}` : ''}`}>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6z" /></svg>
+                        {kshort(fd)}
+                        <i><b className={h.pct < 34 ? 'is-low' : h.pct < 67 ? 'is-mid' : ''} style={{ width: `${h.pct}%` }} /></i>
+                      </span>
+                    )
+                  })()}
                   {showPlate && (
                     <span className="cqc__plate" aria-hidden="true">
                       <b>{nameOf(pl)}</b>
                       <small>
                         {SECTOR_KINDS[pl.hall].kind}
                         {pr ? ` · ${formatNumber(pr.amount, pr.amount < 1 ? 3 : 2)} ${TOKEN_NAME[pr.tok]}` : ''}
-                        {h ? ` · ${label(h)}` : ''}
+                        {h && !pl.seat ? ` · ${label(h)}` : ''}
                       </small>
                     </span>
                   )}
