@@ -93,6 +93,40 @@
 .cqc__planets button.is-on { border-color: var(--line-hi); border-bottom-color: var(--pc); background: var(--plate); color: var(--chrome); }
 
 /* body: chart + side panel */
+.cqc__pay {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 14px 28px;
+  align-items: center;
+  padding: 14px 20px;
+  border: 1px solid var(--line-hi);
+  border-left: 4px solid var(--me);
+  background: var(--plate);
+  clip-path: var(--cut);
+}
+.cqc__payClock,
+.cqc__payYou { display: grid; gap: 2px; }
+.cqc__payClock > span,
+.cqc__payYou > span { color: var(--steel-300); font-family: var(--display); font-weight: 600; font-size: 11.5px; letter-spacing: 0.14em; text-transform: uppercase; }
+.cqc__payClock b { font-family: var(--data); font-weight: 700; font-size: clamp(30px, 4vw, 42px); line-height: 1.05; color: var(--chrome); }
+.cqc__payClock small,
+.cqc__payYou small { color: var(--steel-100); font-size: 12.5px; }
+.cqc__payYou { justify-items: end; text-align: right; }
+.cqc__payYou b { display: flex; flex-wrap: wrap; gap: 4px 14px; justify-content: flex-end; color: var(--me); font-family: var(--data); font-weight: 700; font-size: 24px; line-height: 1.15; }
+.cqc__payYou b em { font-style: normal; }
+.cqc__payYou b small { color: var(--me); font-size: 13px; }
+.cqc__payYou b.is-none { color: var(--steel-300); font-family: var(--display); font-size: 18px; letter-spacing: 0.06em; text-transform: uppercase; }
+.cqc__ticks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.cqc__ticks li { display: grid; gap: 5px; }
+.cqc__ticks i { display: block; height: 6px; background: var(--hull); box-shadow: inset 0 0 0 1px var(--line); }
+.cqc__ticks i b { display: block; height: 100%; background: var(--steel-500); }
+.cqc__ticks li.is-next i b { background: var(--me); }
+.cqc__ticks span { color: var(--steel-300); font-family: var(--data); font-size: 12px; }
+.cqc__ticks li.is-next span { color: var(--me); font-weight: 700; }
+@media (max-width: 760px) {
+  .cqc__pay { grid-template-columns: minmax(0, 1fr) auto; }
+  .cqc__ticks { grid-column: 1 / -1; grid-row: 2; }
+}
 .cqc__ctrl { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
 .cqc__ctrl div { display: grid; gap: 2px; padding: 10px 14px; border: 1px solid var(--line); border-left: 4px solid var(--c); background: var(--plate); clip-path: var(--cut); }
 .cqc__ctrl b { color: var(--c); font-family: var(--display); font-weight: 700; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; }

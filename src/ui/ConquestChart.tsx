@@ -267,14 +267,55 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   }
 
   // ---- clocks ----
-  const t = new Date(now)
-  const hourNow = t.getUTCHours() + t.getUTCMinutes() / 60 + t.getUTCSeconds() / 3600
-  const nextH = PAYOUT_HOURS_UTC.find((h) => h > hourNow) ?? PAYOUT_HOURS_UTC[0] + 24
-  const toPay = Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate(), nextH) - now
   const notYet = data.season.status < 2 && data.season.opensAt > now
   const clock = (ms: number) => `${Math.floor(ms / 86400000) ? `${Math.floor(ms / 86400000)}d ` : ''}${String(Math.floor((ms % 86400000) / 3600000)).padStart(2, '0')}:${String(Math.floor((ms % 3600000) / 60000)).padStart(2, '0')}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`
-  const yours = places.filter((pl) => holderOf(pl.id)?.mine && linked(pl.id))
-  const yourPay = TOKENS.map((tok) => [tok, yours.reduce((s, pl) => s + (pay(pl)?.tok === tok ? pay(pl)!.amount : 0), 0)] as const).filter(([, v]) => v > 0)
+  // ---- the next payout, over every planet ----
+  const tickAfter = (ms: number) => {
+    const d = new Date(ms)
+    const h = d.getUTCHours() + d.getUTCMinutes() / 60 + d.getUTCSeconds() / 3600
+    const nh = PAYOUT_HOURS_UTC.find((x) => x > h) ?? PAYOUT_HOURS_UTC[0] + 24
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), nh)
+  }
+  const nextPay = tickAfter(notYet ? data.season.opensAt : now)
+  const prevPay = nextPay - (24 / PAYOUT_HOURS_UTC.length) * 3600000
+  const ended = data.season.endAt > 0 && nextPay > data.season.endAt
+  const paySums = useMemo(() => {
+    const teamOf = (o: string) => allyOf.get(o) || o
+    const cidOwner = new Map(data.divisions.map((d) => [d.cid, d.owner]))
+    const sum = { me: {} as Record<number, number>, us: {} as Record<number, number>, places: 0, ourPlaces: 0 }
+    for (let pi = 0; pi < PLANETS.length; pi++) {
+      const pls = data.places.filter((x) => x.planet === pi)
+      const own = new Map<number, string>()
+      for (const s of data.sectors) if (s.planet === pi && s.holder) { const o = cidOwner.get(s.holder); if (o) own.set(s.sector, o) }
+      const isLinked = (id: number) => {
+        const tm = teamOf(own.get(id)!), seen = new Set([id]), todo = [id]
+        while (todo.length) {
+          const cur = todo.pop()
+          for (const o of pls.find((x) => x.id === cur)?.steps ?? []) {
+            if (seen.has(o)) continue
+            if (pls.find((x) => x.id === o)?.hall === 0) return true
+            const oo = own.get(o)
+            if (oo && teamOf(oo) === tm) { seen.add(o); todo.push(o) }
+          }
+        }
+        return false
+      }
+      for (const pl of pls) {
+        const o = own.get(pl.id)
+        if (!o || !pl.shares) continue
+        const mine = o === account, ours = mine || (!!myAlly && allyOf.get(o) === myAlly)
+        if (!ours || !isLinked(pl.id)) continue
+        const tok = data.hallToken[pl.hall] ?? 0
+        const amt = pl.shares * (data.season.shareByPlanet?.[pi]?.[TOKENS[tok]] ?? data.season.share[TOKENS[tok]] ?? 0)
+        sum.us[tok] = (sum.us[tok] ?? 0) + amt; sum.ourPlaces++
+        if (mine) { sum.me[tok] = (sum.me[tok] ?? 0) + amt; sum.places++ }
+      }
+    }
+    return sum
+  }, [data, account, allyOf, myAlly])
+  const amounts = (m: Record<number, number>) => Object.entries(m).filter(([, v]) => v > 0).map(([k, v]) => ({ tok: TOKEN_NAME[TOKENS[Number(k)]] ?? TOKENS[Number(k)], v }))
+  const hhmm = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  const dayTicks = PAYOUT_HOURS_UTC.map((h) => { const d = new Date(nextPay); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), h) })
 
   /** Who holds how much of this planet: places, linked places, seats and what the linked ones pay. */
   const control = (['me', 'us', 'foe', 'solo'] as Side[]).map((sd) => {
@@ -327,9 +368,8 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
           <span className="cqc__strip"><i />{season} · {status}</span>
         </div>
         <div className="cqc__clock">
-          <span>{notYet ? 'Starts in' : `Next payout · ${String(nextH % 24).padStart(2, '0')}:00 UTC`}</span>
-          <b>{clock(notYet ? data.season.opensAt - now : toPay)}</b>
-          {!notYet && <small>{yourPay.length ? `Yours here: ${yourPay.map(([k, v]) => `${formatNumber(v, 2)} ${TOKEN_NAME[k]}`).join(' + ')}` : 'None of your places here pays'}</small>}
+          <span>{notYet ? 'Starts in' : 'Season ends in'}</span>
+          <b>{clock(Math.max(0, notYet ? data.season.opensAt - now : data.season.endAt - now))}</b>
         </div>
         {owed.length > 0 && (
           <button type="button" className="cqc__claim" disabled={spectating || busy} title={spectating ? 'Read-only: not your account' : undefined} onClick={() => void claim()}>
@@ -351,6 +391,38 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
           )
         })}
       </nav>
+
+      {!ended && (
+        <section className="cqc__pay" aria-label="Next payout">
+          <div className="cqc__payClock">
+            <span>{notYet ? 'First payout' : 'Next payout'}</span>
+            <b>{clock(Math.max(0, nextPay - now))}</b>
+            <small>{String(new Date(nextPay).getUTCHours()).padStart(2, '0')}:00 UTC · {hhmm(nextPay)} your time{notYet ? ' · expected' : ''}</small>
+          </div>
+          <ol className="cqc__ticks" aria-label="Payouts each day">
+            {dayTicks.map((tk) => {
+              const on = tk === nextPay
+              const fill = on && !notYet ? Math.min(100, Math.max(0, ((now - prevPay) / (nextPay - prevPay)) * 100)) : 0
+              return (
+                <li key={tk} className={on ? 'is-next' : tk < nextPay ? 'is-done' : ''}>
+                  <i><b style={{ width: `${on ? fill : tk < nextPay ? 100 : 0}%` }} /></i>
+                  <span>{String(new Date(tk).getUTCHours()).padStart(2, '0')}:00</span>
+                </li>
+              )
+            })}
+          </ol>
+          <div className="cqc__payYou">
+            <span>You get</span>
+            {amounts(paySums.me).length
+              ? <b>{amounts(paySums.me).map((a) => <em key={a.tok}>{formatNumber(a.v, a.v < 1 ? 3 : 2)} <small>{a.tok}</small></em>)}</b>
+              : <b className="is-none">Nothing yet</b>}
+            <small>
+              {paySums.places ? `${paySums.places} linked ${paySums.places === 1 ? 'place' : 'places'} on all planets` : notYet ? 'Hold places linked to a spaceport to earn' : 'You hold no linked place'}
+              {myAlly && amounts(paySums.us).length ? ` · ${myAlly} together: ${amounts(paySums.us).map((a) => `${formatNumber(a.v, a.v < 1 ? 3 : 2)} ${a.tok}`).join(' + ')}` : ''}
+            </small>
+          </div>
+        </section>
+      )}
 
       {anyHeld && (
         <div className="cqc__ctrl" aria-label={`Control of ${PLANETS[p].name}`}>
