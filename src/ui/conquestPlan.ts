@@ -106,6 +106,7 @@ export function schedule(d: PlanDiv, plan: Step[], now: number, ctx: { portOf: (
       if (jump && at !== ctx.portOf(planet)) { r.ok = false; r.why = 'jumps leave from a spaceport' }
       r.end = t + (jump ? JUMP_MINUTES : roadMinutes(d.move)) * 60000
       planet = step.planet; at = step.to; t = r.end
+      r.planet = planet; r.at = at
     } else if (step.k === 'repair') {
       if (at !== ctx.portOf(planet)) { r.ok = false; r.why = 'not at a spaceport' }
       const wear = d.gauge - left

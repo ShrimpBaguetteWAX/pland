@@ -564,3 +564,29 @@
 @keyframes cqc-run { to { stroke-dashoffset: -28; } }
 @keyframes cqc-drop { from { opacity: 0; transform: translate(-50%, -6px); } }
 @media (prefers-reduced-motion: reduce) { .cqc__reach, .cqc__mv { animation: none; } }
+
+/* full screen (desktop only): no site bar or menu, the chart fits the height */
+html.cqc-full .top,
+html.cqc-full .mnav,
+html.cqc-full .mnav__scrim,
+html.cqc-full .mnav__sheet { display: none !important; }
+html.cqc-full { overflow: hidden; }
+html.cqc-full .cqc {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 14px 12px;
+  overflow: hidden;
+  background: var(--void);
+}
+html.cqc-full .cqc > * { flex: none; }
+html.cqc-full .cqc__title h2 { font-size: 22px; }
+html.cqc-full .cqc__stage { flex: 1 1 auto; min-height: 0; grid-template-rows: auto minmax(0, 1fr) auto; }
+html.cqc-full .cqc__stage > .cqc__scroll { display: grid; place-items: center; min-height: 0; overflow: hidden; container-type: size; }
+html.cqc-full .cqc__chart { min-width: 0; width: min(100cqw, 100cqh * 1530 / 1040); }
+html.cqc-full .cqc__tl[open] .cqc__lanes { max-height: 30vh; overflow-y: auto; }
+@media (max-width: 1100px) { .cqc__fullbtn { display: none; } }

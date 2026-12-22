@@ -118,6 +118,19 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const [planet, setPlanet] = useState<number | null>(null)
   const [sel, setSel] = useState<number>(0)
   const [tab, setTab] = useState<'orders' | 'place' | null>(null)
+  // Full screen (desktop): hides the site's top bar and menu; also asks the browser for full screen.
+  const [full, setFull] = useState(false)
+  useEffect(() => {
+    const root = document.documentElement
+    root.classList.toggle('cqc-full', full)
+    if (full) root.requestFullscreen?.().catch(() => {})
+    else if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setFull(false) }
+    const left = () => { if (!document.fullscreenElement) setFull(false) }
+    window.addEventListener('keydown', key)
+    document.addEventListener('fullscreenchange', left)
+    return () => { root.classList.remove('cqc-full'); window.removeEventListener('keydown', key); document.removeEventListener('fullscreenchange', left) }
+  }, [full])
   const [selDiv, setSelDiv] = useState<number | null>(null)
   const [picking, setPicking] = useState(false)
   const [hover, setHover] = useState<number | null>(null)
@@ -478,6 +491,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
           </button>
         )}
         <button type="button" className="cqc__ghost" onClick={onSpent}>Spent &amp; earned</button>
+        <button type="button" className="cqc__ghost cqc__fullbtn" aria-pressed={full} title={full ? 'Back to the site (Esc)' : 'Hide the site menu and fill the screen'} onClick={() => setFull(!full)}>{full ? 'Exit full screen' : 'Full screen'}</button>
       </header>
 
       <nav className="cqc__planets" aria-label="Planets">
