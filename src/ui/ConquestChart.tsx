@@ -7,6 +7,8 @@ import { queryClient } from '@/data/queryClient'
 import { formatNumber } from '@/lib/format'
 import { useTransaction } from '@/wallet/useTransaction'
 
+import { OUTCOME, route, schedule, startOf, usePlans, type Holder, type PlanDiv, type Planned, type Step } from './conquestPlan'
+
 import '../styles/conquest-chart.css'
 
 /*
@@ -39,8 +41,6 @@ const GROUND: [string, string][] = [
 const SIDE_COLOR: Record<string, string> = { me: '#FFC940', us: '#2FBCD8', foe: '#F0473C', solo: '#8C99A6' }
 const n0 = (v: number) => formatNumber(v, 0)
 const fmtMin = (m: number) => (m <= 0 ? 'now' : m < 60 ? `${m} m` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} m`)
-const roadMinutes = (move: number) => 120 + Math.floor((17 * move) / 100)
-const JUMP_MINUTES = 24 * 60
 
 type Side = 'me' | 'us' | 'foe' | 'solo'
 interface Div extends CqDivision {
@@ -61,12 +61,16 @@ const GLYPH: Record<(typeof KIND)[number], string> = {
   mine: 'M6.5 4h11l4 5.5L12 21 2.5 9.5zM2.5 9.5h19M9.5 4l2.5 5.5L14.5 4M12 21 9 9.5M12 21l3-11.5',
   capital: 'M3.5 8l4.2 4.2L12 5l4.3 7.2L20.5 8l-1.8 11H5.3z'
 }
-
-function exchange(att: Div, holder: Div, fort: number) {
-  const fd = Math.floor(holder.def * (1 + 0.1 * fort))
-  const hl = Math.min(holder.left, Math.max((att.atk - Math.floor(fd / 2)) * 25, Math.floor(att.atk / 10) * 25))
-  const al = Math.min(att.left, Math.max((holder.atk - Math.floor(att.def / 2)) * 25, Math.floor(holder.atk / 10) * 25))
-  return { takes: (att.atk > fd && hl > al) || hl >= holder.left, hl, al, fd }
+/** Order icons for the planner. */
+const ICON = {
+  move: 'M5 12h13M13 6l6 6-6 6',
+  repair: 'M15 4.5a4.5 4.5 0 0 0-5.6 5.6L3.5 16l4.5 4.5 5.9-5.9A4.5 4.5 0 0 0 19.5 9l-2.7 2.7-2.6-.9-.9-2.6z',
+  back: 'M10 5 4 11l6 6M4 11h10a6 6 0 0 1 0 12',
+  attack: 'M4 4l10 10M20 4 10 14M6 16l2 2M18 16l-2 2M4.5 19.5l3-3M19.5 19.5l-3-3',
+  wait: 'M7 3h10M7 21h10M8 3c0 5 8 5 8 9s-8 4-8 9M16 3c0 5-8 5-8 9s8 4 8 9',
+  shield: 'M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6z',
+  warn: 'M12 3 2 20h20zM12 10v4M12 17v.5',
+  x: 'M6 6l12 12M18 6 6 18'
 }
 
 function useNow(ms: number) {
@@ -113,9 +117,9 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const now = useNow(1000)
   const [planet, setPlanet] = useState<number | null>(null)
   const [sel, setSel] = useState<number>(0)
-  const [picked, setPicked] = useState<Set<number>>(() => new Set())
-  const [mode, setMode] = useState<'move' | 'take' | 'repair' | null>(null)
-  const [dest, setDest] = useState<{ planet: number; place: number } | null>(null)
+  const [tab, setTab] = useState<'orders' | 'place' | null>(null)
+  const [selDiv, setSelDiv] = useState<number | null>(null)
+  const [picking, setPicking] = useState(false)
   const [hover, setHover] = useState<number | null>(null)
   const [enrolPick, setEnrolPick] = useState<Set<number>>(() => new Set())
   const me = useConquestMe(data.season.id, account || null).data
@@ -136,10 +140,9 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   })()
   const places = useMemo(() => data.places.filter((x) => x.planet === p).sort((a, b) => a.id - b.id), [data.places, p])
   const placeOf = (id: number) => places.find((x) => x.id === id)
-  const port = places.find((x) => x.hall === 0)?.id ?? 0
 
   const onPlanet = useMemo(() => data.divisions.filter((d) => d.planet === p || (d.state === 2 && d.toPlanet === p)), [data.divisions, p])
-  const wear = useConquestWear(onPlanet.map((d) => d.owner))
+  const wear = useConquestWear([...onPlanet.map((d) => d.owner), ...(account ? [account] : [])])
   const divs: Div[] = useMemo(
     () =>
       onPlanet.map((d) => {
@@ -189,83 +192,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     }
     return false
   }
-  const noAttack = (d: Div, id: number) => {
-    const pl = placeOf(id)
-    if (!pl || pl.hall === 0) return ''
-    if (d.down) return '0 integrity'
-    if (pl.cap && d.cards > pl.cap) return `${d.cards} ${d.cards === 1 ? 'card' : 'cards'}, max ${pl.cap}`
-    const h = holderOf(id)
-    if (h && h !== d && team(h) === team(d)) return 'allied place'
-    return ''
-  }
-
-  // ---- orders ----
-  const picks = divs.filter((d) => picked.has(d.cid) && d.mine)
-  const toggle = (cid: number) => {
-    setPicked((s) => { const x = new Set(s); if (x.has(cid)) x.delete(cid); else x.add(cid); return x })
-    setMode(null)
-    setDest(null)
-  }
-  const from = new Set(picks.map((d) => d.sector))
-  const still = picks.length > 0 && picks.every((d) => !d.moving && d.planet === p && [0, 1, 5].includes(d.state)) && from.size === 1
-  const at = still ? picks[0].sector : null
-  const targets = mode === 'move' && at !== null ? (placeOf(at)?.steps ?? []) : []
-  const canJump = mode === 'move' && at === port
-  const canTake = picks.length === 1 && at !== null && placeOf(at)!.hall > 0 && holderOf(at) !== picks[0] && !noAttack(picks[0], at)
-  const atPort = still && picks.every((d) => d.sector === port && d.state === 0)
-  const worn = picks.reduce((t, d) => t + (d.gauge - d.left), 0)
-  const busy = !!pending && pending.startsWith('conq')
-  const travel = dest ? (dest.planet === p ? Math.max(...picks.map((d) => roadMinutes(d.move))) : JUMP_MINUTES) : 0
-  const destName = dest ? (dest.planet === p ? nameOf(placeOf(dest.place)!) : `${PLANETS[dest.planet].name}'s spaceport`) : ''
-  const reset = () => { setPicked(new Set()); setMode(null); setDest(null) }
-  const refresh = () => {
-    for (const k of ['conquest', 'conquest-wear', 'conquest-me', 'game-balance', 'army']) void queryClient.invalidateQueries({ queryKey: [k] })
-  }
-  const sid = data.season.id
-  const open = data.season.status === 1 || data.season.status === 2
-  const enrolled = new Set(data.divisions.filter((d) => d.owner === account).map((d) => d.id))
-  /** Divisions that can enrol: built, not in a mission or another season, not already in this one. */
-  const free = (army?.divisions ?? []).filter((d) => d.units.length > 0 && !enrolled.has(d.id) && !(d.lock && Date.parse(d.lock.locked_until + 'Z') > now))
-  const enrolList = free.filter((d) => enrolPick.has(d.id))
-  const enrolCost = enrolList.length * 10
-  const enrolWhy = spectating ? 'Read-only: not your account' : !open ? 'The season is not open for enrolment' : me && !me.allowed ? (me.gate === 1 ? 'Only testers may enrol in this season for now' : 'Enrolment is closed') : (balance?.def ?? 0) < enrolCost ? `Needs ${enrolCost} DEF in the in-game balance` : ''
-  async function enrol() {
-    if (enrolWhy || !enrolList.length) return
-    const ok = (await runSequence(enrolList.map((d) => ({ build: (a: string, pm: string) => [conqEnroll(a, pm, sid, d.id, p)], success: `Division ${d.id} enrolled on ${PLANETS[p].name}` })), 'conq-enroll', `Enrolling ${enrolList.length} on ${PLANETS[p].name}`)) === enrolList.length
-    if (ok) { setEnrolPick(new Set()); refresh() }
-  }
-  async function withdraw() {
-    const list = picks.filter((d) => !d.moving)
-    if (!list.length || spectating) return
-    const ok = (await runSequence(list.map((d) => ({ build: (a: string, pm: string) => [conqWithdraw(a, pm, sid, d.cid)], success: 'Division withdrawn' })), 'conq-withdraw', `Withdrawing ${list.length}`)) === list.length
-    if (ok) { reset(); refresh() }
-  }
-  async function fortify(id: number) {
-    if (spectating) return
-    if (await run((a, pm) => [conqFortify(a, pm, sid, p, id)], `Fort raised on ${nameOf(placeOf(id)!)}`, 'conq-fortify')) refresh()
-  }
-  async function claim() {
-    if (spectating) return
-    if (await run((a, pm) => [conqClaim(a, pm, sid)], 'Season rewards claimed', 'conq-claim')) refresh()
-  }
-  const owed = Object.entries(me?.claimable ?? {}).filter(([, v]) => v > 0)
-  async function send() {
-    if (spectating) return
-    let ok = false
-    if (mode === 'move' && dest) {
-      ok = picks.length === 1
-        ? await run((a, pm) => [conqMove(a, pm, sid, picks[0].cid, dest.planet, dest.place)], `On the way to ${destName}`, 'conq-move')
-        : (await runSequence(picks.map((d) => ({ build: (a: string, pm: string) => [conqMove(a, pm, sid, d.cid, dest.planet, dest.place)], success: `On the way to ${destName}` })), 'conq-move', `Moving ${picks.length} to ${destName}`)) === picks.length
-    } else if (mode === 'take' && canTake) {
-      const name = nameOf(placeOf(at!)!)
-      ok = await run((a, pm) => [conqAttack(a, pm, sid, picks[0].cid)], holderOf(at!) ? `Attack on ${name} ordered: fought in a minute` : `${name} taken`, 'conq-attack')
-    } else if (mode === 'repair' && atPort) {
-      const list = picks.filter((d) => d.left < d.gauge)
-      ok = await run((a, pm) => list.map((d) => conqRepair(a, pm, sid, d.cid, (d.gauge - d.left) * 5)), `${list.length} repaired`, 'conq-repair')
-    }
-    if (ok) { reset(); refresh() }
-  }
-
   // ---- clocks ----
   const notYet = data.season.status < 2 && data.season.opensAt > now
   const clock = (ms: number) => `${Math.floor(ms / 86400000) ? `${Math.floor(ms / 86400000)}d ` : ''}${String(Math.floor((ms % 86400000) / 3600000)).padStart(2, '0')}:${String(Math.floor((ms % 3600000) / 60000)).padStart(2, '0')}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`
@@ -277,7 +203,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), nh)
   }
   const nextPay = tickAfter(notYet ? data.season.opensAt : now)
-  const prevPay = nextPay - (24 / PAYOUT_HOURS_UTC.length) * 3600000
   const ended = data.season.endAt > 0 && nextPay > data.season.endAt
   const paySums = useMemo(() => {
     const teamOf = (o: string) => allyOf.get(o) || o
@@ -314,8 +239,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     return sum
   }, [data, account, allyOf, myAlly])
   const amounts = (m: Record<number, number>) => Object.entries(m).filter(([, v]) => v > 0).map(([k, v]) => ({ tok: TOKEN_NAME[TOKENS[Number(k)]] ?? TOKENS[Number(k)], v }))
-  const hhmm = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-  const dayTicks = PAYOUT_HOURS_UTC.map((h) => { const d = new Date(nextPay); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), h) })
 
   /** Who holds how much of this planet: places, linked places, seats and what the linked ones pay. */
   const control = (['me', 'us', 'foe', 'solo'] as Side[]).map((sd) => {
@@ -328,6 +251,184 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const anyHeld = control.some((c) => c.held.length > 0)
   const ctrlName = { me: 'You', us: myAlly ? `${myAlly} · your alliance` : 'Your alliance', foe: 'Other alliances', solo: 'No alliance' }
   const kshort = (v: number) => (v >= 10000 ? `${Math.round(v / 1000)}k` : v >= 1000 ? `${(v / 1000).toFixed(1).replace('.0', '')}k` : String(v))
+
+  // ---- orders: plans per division, sent when due ----
+  const busy = !!pending && pending.startsWith('conq')
+  const refresh = () => {
+    for (const k of ['conquest', 'conquest-wear', 'conquest-me', 'game-balance', 'army']) void queryClient.invalidateQueries({ queryKey: [k] })
+  }
+  const sid = data.season.id
+  const open = data.season.status === 1 || data.season.status === 2
+  const enrolled = new Set(data.divisions.filter((d) => d.owner === account).map((d) => d.id))
+  /** Divisions that can enrol: built, not in a mission or another season, not already in this one. */
+  const free = (army?.divisions ?? []).filter((d) => d.units.length > 0 && !enrolled.has(d.id) && !(d.lock && Date.parse(d.lock.locked_until + 'Z') > now))
+  const enrolList = free.filter((d) => enrolPick.has(d.id))
+  const enrolCost = enrolList.length * 10
+  const enrolWhy = spectating ? 'Read-only: not your account' : !open ? 'The season is not open for enrolment' : me && !me.allowed ? (me.gate === 1 ? 'Only testers may enrol in this season for now' : 'Enrolment is closed') : (balance?.def ?? 0) < enrolCost ? `Needs ${enrolCost} DEF in the in-game balance` : ''
+  async function enrol() {
+    if (enrolWhy || !enrolList.length) return
+    const ok = (await runSequence(enrolList.map((d) => ({ build: (a: string, pm: string) => [conqEnroll(a, pm, sid, d.id, p)], success: `Division ${d.id} enrolled on ${PLANETS[p].name}` })), 'conq-enroll', `Enrolling ${enrolList.length} on ${PLANETS[p].name}`)) === enrolList.length
+    if (ok) { setEnrolPick(new Set()); refresh() }
+  }
+  async function fortify(id: number) {
+    if (spectating) return
+    if (await run((a, pm) => [conqFortify(a, pm, sid, p, id)], `Fort raised on ${nameOf(placeOf(id)!)}`, 'conq-fortify')) refresh()
+  }
+  async function claim() {
+    if (spectating) return
+    if (await run((a, pm) => [conqClaim(a, pm, sid)], 'Season rewards claimed', 'conq-claim')) refresh()
+  }
+  const owed = Object.entries(me?.claimable ?? {}).filter(([, v]) => v > 0)
+
+  const [plans, savePlans] = usePlans(account, sid)
+  const portOf = (pi: number) => data.places.find((x) => x.planet === pi && x.hall === 0)?.id ?? 0
+  const placeAt = (pi: number, id: number) => data.places.find((x) => x.planet === pi && x.id === id)
+  const nameAt = (pi: number, id: number) => {
+    const pl = placeAt(pi, id)
+    if (!pl) return '?'
+    const hn = PLANETS[pi].sectors[pl.hall]
+    if (pl.seat) return hn
+    return `${hn} ${data.places.filter((x) => x.planet === pi && x.hall === pl.hall && !x.seat && x.id <= pl.id).length}`
+  }
+  const myDivs: PlanDiv[] = useMemo(
+    () => data.divisions.filter((d) => d.owner === account).map((d) => {
+      const gauge = (d.atk + d.def) * 20
+      return { ...d, gauge, left: Math.max(0, gauge - (wear.data?.get(`${d.owner}:${d.id}`) ?? 0)) }
+    }).sort((a, b) => a.id - b.id),
+    [data.divisions, account, wear.data]
+  )
+  const holderAt = (pi: number, place: number): Holder | null => {
+    const s = data.sectors.find((x) => x.planet === pi && x.sector === place)
+    const d = s?.holder ? data.divisions.find((x) => x.cid === s.holder) : undefined
+    if (!s || !d) return null
+    const gauge = (d.atk + d.def) * 20
+    return { cid: d.cid, owner: d.owner, team: allyOf.get(d.owner) || d.owner, atk: d.atk, def: d.def, fort: s.fort, left: Math.max(0, gauge - (wear.data?.get(`${d.owner}:${d.id}`) ?? 0)) }
+  }
+  const ctx = { portOf, holderAt, team: myAlly || account, capOf: (pi: number, id: number) => placeAt(pi, id)?.cap ?? 0 }
+  const sched = new Map(myDivs.map((d) => [d.cid, schedule(d, plans[d.cid] ?? [], now, ctx)]))
+  const ready = (d: PlanDiv) => (d.state === 2 ? (d.arriveAt ?? Infinity) <= now : [0, 1, 5].includes(d.state))
+  /** The first step of each division that can go now: an action to send, or a step that is already done. */
+  const due = myDivs.flatMap((d) => {
+    const s = sched.get(d.cid)?.[0]
+    if (!s || !ready(d) || !s.ok || s.blocked) return []
+    if (s.step.k === 'repair' && s.amount <= 0) return [{ d, s, done: true }]
+    if (s.step.k === 'wait') {
+      if (s.holder?.cid === d.cid) return [{ d, s, done: true }]
+      if (s.holder) return []
+    }
+    return [{ d, s, done: false }]
+  })
+  const sends = due.filter((x) => !x.done)
+  const needDef = sends.filter((x) => x.s.step.k === 'move').length
+  const needNan = sends.reduce((t, x) => t + x.s.nanites, 0)
+  const nextAt = myDivs.reduce((m, d) => {
+    const s = sched.get(d.cid)?.[0]
+    return s && !s.blocked && s.step.k !== 'wait' && s.start > now ? Math.min(m, s.start) : m
+  }, Infinity)
+  const watching = myDivs.filter((d) => sched.get(d.cid)?.[0]?.step.k === 'wait').length
+  const execWhy = spectating ? 'Read-only: not your account' : (balance?.def ?? 0) < needDef ? `Needs ${needDef} DEF in the in-game balance` : ''
+  async function execute() {
+    if (busy || execWhy) return
+    const done = due.filter((x) => x.done).map((x) => x.d.cid)
+    if (sends.length) {
+      const ok = await run((a, pm) => sends.map(({ d, s }) => {
+        const st = s.step
+        if (st.k === 'move') return conqMove(a, pm, sid, d.cid, st.planet, st.to)
+        if (st.k === 'repair') return conqRepair(a, pm, sid, d.cid, s.amount)
+        return conqAttack(a, pm, sid, d.cid)
+      }), `${sends.length} ${sends.length === 1 ? 'order' : 'orders'} sent`, 'conq-plan')
+      if (!ok) return
+      done.push(...sends.map((x) => x.d.cid))
+      refresh()
+    }
+    if (done.length) savePlans((cur) => { const n = { ...cur }; for (const c of done) n[c] = (n[c] ?? []).slice(1); return n })
+  }
+  // Auto: send what is due while this page is open, at most once a minute.
+  const [auto, setAuto] = useState(false)
+  const [lastAuto, setLastAuto] = useState(0)
+  useEffect(() => {
+    if (!auto || !due.length || busy || execWhy || now - lastAuto < 60000) return
+    setLastAuto(now)
+    void execute()
+  })
+
+  const rows = myDivs.filter((d) => startOf(d, now).planet === p)
+  const cur = rows.find((d) => d.cid === selDiv) ?? rows[0] ?? null
+  const curPlan = cur ? (sched.get(cur.cid) ?? []) : []
+  const endOf = (d: PlanDiv) => { const sc = sched.get(d.cid) ?? []; const l = sc[sc.length - 1]; const st = startOf(d, now); return l ? { planet: l.planet, at: l.at } : { planet: st.planet, at: st.at } }
+  const addSteps = (d: PlanDiv, steps: Step[]) => { if (steps.length) savePlans((c) => ({ ...c, [d.cid]: [...(c[d.cid] ?? []), ...steps] })) }
+  const routeTo = (d: PlanDiv, to: number): Step[] => { const e = endOf(d); return e.planet === p ? route(data.places, p, e.at, to).map((id) => ({ k: 'move', planet: p, to: id })) : [] }
+  function tool(k: 'port' | 'repair' | 'back' | 'attack' | 'wait') {
+    if (!cur) return
+    setPicking(false)
+    const e = endOf(cur)
+    if (k === 'port') addSteps(cur, e.planet === p ? routeTo(cur, portOf(p)) : [])
+    else if (k === 'repair') addSteps(cur, [{ k: 'repair', full: true }])
+    else if (k === 'back') { const st = startOf(cur, now); if (e.planet === st.planet) addSteps(cur, route(data.places, st.planet, e.at, st.at).map((id) => ({ k: 'move', planet: st.planet, to: id }))) }
+    else addSteps(cur, [{ k }])
+  }
+  const removeStep = (d: PlanDiv, i: number) => savePlans((c) => ({ ...c, [d.cid]: (c[d.cid] ?? []).filter((_, j) => j !== i) }))
+  const setRepair = (d: PlanDiv, i: number, full: boolean) => savePlans((c) => ({ ...c, [d.cid]: (c[d.cid] ?? []).map((s, j) => (j === i && s.k === 'repair' ? { ...s, full } : s)) }))
+  async function withdraw(d: PlanDiv) {
+    if (spectating || busy || d.state === 2) return
+    if (await run((a, pm) => [conqWithdraw(a, pm, sid, d.cid)], 'Division withdrawn', 'conq-withdraw')) {
+      savePlans((c) => ({ ...c, [d.cid]: [] }))
+      refresh()
+    }
+  }
+  const stepName = (s: Planned) => {
+    const st = s.step
+    if (st.k === 'move') return st.planet !== (curPlan[s.i - 1]?.planet ?? (cur ? startOf(cur, now).planet : p)) ? `Jump to ${PLANETS[st.planet].name}` : nameAt(st.planet, st.to)
+    if (st.k === 'repair') return 'Repair'
+    if (st.k === 'wait') return 'Take when empty'
+    return s.holder && s.holder.cid !== cur?.cid ? 'Attack' : 'Take'
+  }
+  const pctOf = (left: number, gauge: number) => (left > 0 && left < gauge / 100 ? '<1' : String(Math.floor((left / gauge) * 100)))
+  const hm = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  // the selected division's plan on this planet's chart
+  const planPath = (() => {
+    if (!cur) return null
+    const st = startOf(cur, now)
+    if (st.planet !== p) return null
+    const pts = [st.at]
+    for (const s of curPlan) { if (s.blocked || s.step.k !== 'move' || s.step.planet !== p) break; pts.push(s.step.to) }
+    return pts.map((id) => placeOf(id)).filter((x): x is CqPlace => !!x)
+  })()
+  const curAt = cur && startOf(cur, now).planet === p ? placeOf(startOf(cur, now).at) : undefined
+  /** While Move is on: each place one road on from where the plan ends, and what an attack there would do. */
+  const reach = new Map<number, { res: string; label: string; arrive: number }>()
+  if (picking && cur && endOf(cur).planet === p) {
+    const e = endOf(cur), base = plans[cur.cid] ?? []
+    for (const id of placeOf(e.at)?.steps ?? []) {
+      const pl = placeOf(id)
+      const sc = schedule(cur, [...base, { k: 'move', planet: p, to: id }, { k: 'attack' }], now, ctx)
+      const mv = sc[sc.length - 2], hit = sc[sc.length - 1]
+      if (!pl || mv.blocked) continue
+      const res = pl.hall === 0 ? 'port' : hit.holder?.owner === account ? 'own' : hit.why === 'allied place' ? 'ally' : !hit.ok ? 'off' : (hit.fight?.result ?? 'win')
+      const label = res === 'port' ? 'Port' : res === 'own' ? 'Yours' : res === 'ally' ? 'Ally' : res === 'off' ? (hit.why === '0 integrity' ? '0 integrity' : hit.why.replace('max', 'Max')) : OUTCOME[res as keyof typeof OUTCOME]
+      reach.set(id, { res, label, arrive: mv.end })
+    }
+  }
+  const reachIds = [...reach.keys()]
+  // payouts a division misses after leaving a place it holds
+  const leaveNote = (() => {
+    if (!cur || cur.state !== 1 || curPlan[0]?.step.k !== 'move') return ''
+    const back = curPlan.find((s) => s.i > 0 && !s.blocked && s.step.k === 'move' && s.step.planet === cur.planet && s.step.to === cur.sector)
+    const name = nameAt(cur.planet, cur.sector)
+    if (!back) return `Leaves ${name}: gives it up`
+    const step = (24 / PAYOUT_HOURS_UTC.length) * 3600000
+    let n = 0
+    for (let t = tickAfter(curPlan[0].start); t < back.end; t += step) n++
+    return n ? `Leaves ${name} · misses ${n} ${n === 1 ? 'payout' : 'payouts'}` : ''
+  })()
+
+  const view = tab ?? (account ? 'orders' : 'place')
+  function pick(id: number) {
+    if (picking && cur) { addSteps(cur, routeTo(cur, id)); setPicking(false); return }
+    setSel(id)
+    const d = rows.find((x) => startOf(x, now).at === id)
+    if (d) { setSelDiv(d.cid); setTab('orders') } else setTab('place')
+  }
 
   // ---- the chart's roads and routes ----
   const roads = useMemo(() => {
@@ -384,7 +485,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
           const mine = data.divisions.filter((d) => d.owner === account && (d.planet === i || (d.state === 2 && d.toPlanet === i))).length
           const foes = data.divisions.filter((d) => d.owner !== account && (d.planet === i || (d.state === 2 && d.toPlanet === i))).length
           return (
-            <button key={pl.key} type="button" className={i === p ? 'is-on' : ''} style={{ ['--pc' as string]: ACCENT[i] }} aria-pressed={i === p} onClick={() => { setPlanet(i); setSel(data.places.find((x) => x.planet === i && x.hall === 0)?.id ?? 0); reset() }}>
+            <button key={pl.key} type="button" className={i === p ? 'is-on' : ''} style={{ ['--pc' as string]: ACCENT[i] }} aria-pressed={i === p} onClick={() => { setPlanet(i); setSel(data.places.find((x) => x.planet === i && x.hall === 0)?.id ?? 0); setPicking(false) }}>
               <b>{pl.name}</b>
               <small>{mine} mine · {foes} others</small>
             </button>
@@ -392,37 +493,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
         })}
       </nav>
 
-      {!ended && (
-        <section className="cqc__pay" aria-label="Next payout">
-          <div className="cqc__payClock">
-            <span>{notYet ? 'First payout' : 'Next payout'}</span>
-            <b>{clock(Math.max(0, nextPay - now))}</b>
-            <small>{String(new Date(nextPay).getUTCHours()).padStart(2, '0')}:00 UTC · {hhmm(nextPay)} your time{notYet ? ' · expected' : ''}</small>
-          </div>
-          <ol className="cqc__ticks" aria-label="Payouts each day">
-            {dayTicks.map((tk) => {
-              const on = tk === nextPay
-              const fill = on && !notYet ? Math.min(100, Math.max(0, ((now - prevPay) / (nextPay - prevPay)) * 100)) : 0
-              return (
-                <li key={tk} className={on ? 'is-next' : tk < nextPay ? 'is-done' : ''}>
-                  <i><b style={{ width: `${on ? fill : tk < nextPay ? 100 : 0}%` }} /></i>
-                  <span>{String(new Date(tk).getUTCHours()).padStart(2, '0')}:00</span>
-                </li>
-              )
-            })}
-          </ol>
-          <div className="cqc__payYou">
-            <span>You get</span>
-            {amounts(paySums.me).length
-              ? <b>{amounts(paySums.me).map((a) => <em key={a.tok}>{formatNumber(a.v, a.v < 1 ? 3 : 2)} <small>{a.tok}</small></em>)}</b>
-              : <b className="is-none">Nothing yet</b>}
-            <small>
-              {paySums.places ? `${paySums.places} linked ${paySums.places === 1 ? 'place' : 'places'} on all planets` : notYet ? 'Hold places linked to a spaceport to earn' : 'You hold no linked place'}
-              {myAlly && amounts(paySums.us).length ? ` · ${myAlly} together: ${amounts(paySums.us).map((a) => `${formatNumber(a.v, a.v < 1 ? 3 : 2)} ${a.tok}`).join(' + ')}` : ''}
-            </small>
-          </div>
-        </section>
-      )}
 
       {anyHeld && (
         <div className="cqc__ctrl" aria-label={`Control of ${PLANETS[p].name}`}>
@@ -439,10 +509,33 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
         </div>
       )}
 
-      <div className="cqc__body">
+      <div className="cqc__stage">
+        {account && myDivs.length > 0 && (
+          <div className="cqc__exec">
+            <button type="button" className="cqc__execgo" disabled={!due.length || busy || !!execWhy} title={execWhy || undefined} onClick={() => void execute()}>
+              {busy && pending === 'conq-plan' ? 'Signing…' : sends.length ? <>Execute {sends.length}<small>{needDef} DEF{needNan ? ` · ${formatNumber(needNan, needNan < 0.1 ? 3 : 2)} Nanites` : ''}</small></> : due.length ? 'Update plans' : 'Nothing due'}
+            </button>
+            <div className="cqc__due">
+              <span>Next</span>
+              <b>{Number.isFinite(nextAt) ? clock(nextAt - now) : '—'}</b>
+              {watching > 0 && <small>{watching} waiting</small>}
+            </div>
+            <div className="cqc__execr">
+              <label className="cqc__auto" title="Send due orders by themselves while this page is open"><input type="checkbox" checked={auto} disabled={spectating} onChange={(e) => setAuto(e.target.checked)} /> Auto</label>
+              <button type="button" className="cqc__lnk" disabled={!Object.keys(plans).length} onClick={() => { savePlans(() => ({})); setPicking(false) }}>Cancel all</button>
+            </div>
+          </div>
+        )}
         <div className="cqc__scroll">
           <div className="cqc__chart" role="group" aria-label={`${PLANETS[p].name}: 40 places`}>
             <Terrain planet={p} />
+            {!ended && (
+              <div className="cqc__paytag" aria-label="Next payout">
+                <span>{notYet ? 'First payout' : 'Next payout'}</span>
+                <b>{clock(Math.max(0, nextPay - now))}</b>
+                <em className={amounts(paySums.me).length ? '' : 'is-none'}>{amounts(paySums.me).length ? amounts(paySums.me).map((a) => `${formatNumber(a.v, a.v < 1 ? 3 : 2)} ${a.tok}`).join(' + ') : 'nothing yet'}</em>
+              </div>
+            )}
             <svg className="cqc__over" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
               {(['me', 'us', 'foe', 'solo'] as Side[]).map((sd) => (
                 <g key={sd} fill={SIDE_COLOR[sd]} opacity="0.2">
@@ -452,11 +545,10 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
               {roads.map(([a, b]) => {
                 const ha = holderOf(a.id), hb = holderOf(b.id)
                 const held = ha && hb && side(ha) === side(hb) ? side(ha) : a.hall === 0 && hb ? side(hb) : b.hall === 0 && ha ? side(ha) : null
-                const lit = targets.length && ((a.id === at && targets.includes(b.id)) || (b.id === at && targets.includes(a.id)))
                 return (
                   <g key={`${a.id}-${b.id}`}>
                     <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="cqc__road-under" />
-                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={`cqc__road ${held ? `is-${held}` : ''} ${lit ? 'is-lit' : ''}`} />
+                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={`cqc__road ${held ? `is-${held}` : ''}`} />
                     {!held && (() => {
                       const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, ang = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
                       return (
@@ -479,6 +571,32 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   </g>
                 )
               })}
+              {cur && reach.size > 0 && (() => {
+                const a = placeOf(endOf(cur).at)
+                return a ? reachIds.map((id) => { const b = placeOf(id)!; return <line key={id} className={`cqc__reach c-${reach.get(id)!.res}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} /> }) : null
+              })()}
+              {planPath && planPath.length > 1 && (
+                <g className="cqc__planpath">
+                  <path className="under" d={planPath.map((q, i) => `${i ? 'L' : 'M'}${q.x} ${q.y}`).join('')} />
+                  <path d={planPath.map((q, i) => `${i ? 'L' : 'M'}${q.x} ${q.y}`).join('')} />
+                </g>
+              )}
+              {cur && curPlan.map((s) => {
+                if (s.blocked || s.planet !== p) return null
+                const q = placeOf(s.at)
+                if (!q) return null
+                const off = curPlan.filter((o) => o.i < s.i && o.planet === p && o.at === s.at && !o.blocked).length
+                return (
+                  <g key={s.i} className="cqc__stepdot" transform={`translate(${q.x + 28 + off * 30} ${q.y - 30})`}>
+                    <circle r="15" />
+                    <text>{s.i + 1}</text>
+                  </g>
+                )
+              })}
+              {curAt && (() => {
+                const R = 36, c = 14
+                return <path className="cqc__ret" transform={`translate(${curAt.x} ${curAt.y})`} d={`M${-R} ${-R + c}V${-R}H${-R + c}M${R - c} ${-R}H${R}V${-R + c}M${R} ${R - c}V${R}H${R - c}M${-R + c} ${R}H${-R}V${R - c}`} />
+              })()}
             </svg>
 
             {places.map((pl) => {
@@ -486,14 +604,13 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
               const kind = KIND[pl.hall]
               const n = here(pl.id).filter((d) => d !== h).length + coming(pl.id).length
               const mineHere = [...here(pl.id), ...coming(pl.id)].some((d) => d.mine)
-              const isTarget = targets.includes(pl.id)
-              const showPlate = pl.seat || hover === pl.id || sel === pl.id || isTarget
+              const showPlate = pl.seat || hover === pl.id || sel === pl.id
               const pr = pay(pl)
               const flip = pl.y < 150
               return (
                 <div
                   key={pl.id}
-                  className={`cqc__pin is-${kind} ${pl.seat ? 'is-seat' : ''} ${h ? `held-${side(h)}` : ''} ${sel === pl.id ? 'is-sel' : ''} ${isTarget ? 'is-target' : ''} ${flip ? 'is-below' : ''} ${pl.x > 1180 ? 'is-left' : ''} ${pl.y > 930 ? 'is-up' : ''}`}
+                  className={`cqc__pin is-${kind} ${pl.seat ? 'is-seat' : ''} ${h ? `held-${side(h)}` : ''} ${sel === pl.id ? 'is-sel' : ''} ${picking ? 'is-pickable' : ''} ${reach.has(pl.id) ? 'is-reach' : ''} ${flip ? 'is-below' : ''} ${pl.x > 1180 ? 'is-left' : ''} ${pl.y > 930 ? 'is-up' : ''}`}
                   style={pct(pl)}
                 >
                   <button
@@ -501,7 +618,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                     className="cqc__mark"
                     aria-label={`${nameOf(pl)}, ${SECTOR_KINDS[pl.hall].kind}${h ? `, held by ${label(h)}` : ''}`}
                     aria-pressed={sel === pl.id}
-                    onClick={() => { if (isTarget) setDest({ planet: p, place: pl.id }); setSel(pl.id) }}
+                    onClick={() => pick(pl.id)}
                     onMouseEnter={() => setHover(pl.id)}
                     onMouseLeave={() => setHover((x) => (x === pl.id ? null : x))}
                     onFocus={() => setHover(pl.id)}
@@ -512,7 +629,8 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                     {h?.down && <span className="cqc__zero">0</span>}
                     {h && !h.mine && <span className="cqc__tag">{h.ally || '—'}</span>}
                   </button>
-                  {h && (() => {
+                  {reach.has(pl.id) && <span className={`cqc__mv c-${reach.get(pl.id)!.res}`} style={{ ['--d' as string]: `${reachIds.indexOf(pl.id) * 70}ms` }}>{reach.get(pl.id)!.label}</span>}
+                  {h && !reach.has(pl.id) && (() => {
                     const fd = Math.floor(h.def * (1 + 0.1 * fortOf(pl.id)))
                     return (
                       <span className={`cqc__str ${fortOf(pl.id) ? 'is-fort' : ''}`} title={`DEF with fort ${n0(fd)} · ATK ${n0(h.atk)} · integrity ${h.pct} %${fortOf(pl.id) ? ` · fort ${fortOf(pl.id)}` : ''}`}>
@@ -529,6 +647,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                         {SECTOR_KINDS[pl.hall].kind}
                         {pr ? ` · ${formatNumber(pr.amount, pr.amount < 1 ? 3 : 2)} ${TOKEN_NAME[pr.tok]}` : ''}
                         {h && !pl.seat ? ` · ${label(h)}` : ''}
+                        {reach.has(pl.id) ? ` · arrives ${hm(reach.get(pl.id)!.arrive)} · 1 DEF` : ''}
                       </small>
                     </span>
                   )}
@@ -538,155 +657,211 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
           </div>
         </div>
 
-        <aside className="cqc__side" aria-live="polite">
-          {selPlace && (() => {
-            const pr = pay(selPlace)
-            return (
-              <div className="cqc__plateBox">
-                <span className="cqc__kicker" style={{ ['--k' as string]: `var(--k-${KIND[selPlace.hall]})` }}>{SECTOR_KINDS[selPlace.hall].kind}{selPlace.seat && selPlace.hall ? ' · seat' : ''}</span>
-                <h3>{nameOf(selPlace)}</h3>
-                <dl className="cqc__facts">
-                  {pr && <><dt>Per payout</dt><dd>{formatNumber(pr.amount, pr.amount < 1 ? 4 : 2)} {TOKEN_NAME[pr.tok]} · {selPlace.shares * data.ptsShare} pts</dd></>}
-                  {selPlace.cap > 0 && <><dt>Max cards</dt><dd>{selPlace.cap}</dd></>}
-                  {selHolder && <><dt>Supply</dt><dd className={linked(selPlace.id) ? 'ok' : 'bad'}>{linked(selPlace.id) ? 'Linked: pays' : 'Cut off: pays nothing'}</dd></>}
-                  {(fortOf(selPlace.id) > 0 || selHolder?.mine) && selPlace.hall > 0 && (
-                    <>
-                      <dt>Fort</dt>
-                      <dd>
-                        {fortOf(selPlace.id) ? `Level ${fortOf(selPlace.id)} · +${fortOf(selPlace.id) * 10} % DEF` : 'None'}
-                        {selHolder?.mine && fortOf(selPlace.id) < 5 && (
-                          <button type="button" className="cqc__inline" disabled={spectating || busy || (balance?.def ?? 0) < 15} title={spectating ? 'Read-only: not your account' : (balance?.def ?? 0) < 15 ? 'Needs 15 DEF in the in-game balance' : undefined} onClick={() => void fortify(selPlace.id)}>
-                            Raise · 15 DEF
-                          </button>
-                        )}
-                      </dd>
-                    </>
-                  )}
-                  <dt>Roads to</dt>
-                  <dd className="cqc__links">
-                    {selPlace.steps.map((s) => { const o = placeOf(s); return o ? <button key={s} type="button" onClick={() => setSel(s)}>{nameOf(o)}</button> : null })}
-                  </dd>
-                </dl>
-              </div>
-            )
-          })()}
+        <aside className="cqc__dock" aria-live="polite">
+          <div className="cqc__dockin">
+            <div className="cqc__tabs" role="tablist">
+              <button type="button" role="tab" aria-selected={view === 'orders'} className={view === 'orders' ? 'is-on' : ''} onClick={() => setTab('orders')}>Orders</button>
+              <button type="button" role="tab" aria-selected={view === 'place'} className={view === 'place' ? 'is-on' : ''} onClick={() => setTab('place')}>{selPlace ? nameOf(selPlace) : 'Place'}</button>
+            </div>
 
-          <div className="cqc__plateBox">
-            {groups.every(([, l]) => !l.length) ? (
-              <p className="cqc__empty">{selPlace?.hall === 0 ? 'Nobody at the spaceport.' : 'Nobody holds this place, and nobody is on the way.'}</p>
-            ) : (
-              groups.filter(([, l]) => l.length).map(([g, l]) => (
-                <div key={g} className="cqc__grp">
-                  <span className="cqc__kicker">{g} · {l.length}</span>
-                  <ul>
-                    {l.map((d) => {
-                      const why = g === 'Holding' || d.moving ? '' : noAttack(d, d.sector)
+            {view === 'orders' && (
+              <>
+                {rows.length > 0 && (
+                  <ul className="cqc__divs" aria-label={`Your divisions on ${PLANETS[p].name}`}>
+                    {rows.map((d) => {
+                      const pc = (d.left / d.gauge) * 100
                       return (
-                        <li key={d.cid} className={`${d.mine ? 'is-me' : ''} ${picked.has(d.cid) ? 'is-picked' : ''} ${why ? 'is-off' : ''}`}>
-                          {d.mine ? <input type="checkbox" checked={picked.has(d.cid)} onChange={() => toggle(d.cid)} aria-label="Pick this division" /> : <span className="cqc__dot" style={{ background: SIDE_COLOR[side(d)] }} />}
-                          <span className="cqc__who">
-                            <b style={{ color: d.mine ? SIDE_COLOR.me : undefined }}>{label(d)}</b>
-                            <small>
-                              {n0(d.atk)} ATK · {n0(g === 'Holding' ? Math.floor(d.def * (1 + 0.1 * fortOf(d.sector))) : d.def)} DEF · {d.cards} cards
-                              {d.moving ? ` · arrives in ${fmtMin(minutesTo(d))}` : ''}
-                              {why ? ` · cannot attack: ${why}` : ''}
-                            </small>
-                          </span>
-                          <span className={`cqc__int ${d.pct < 34 ? 'low' : d.pct < 67 ? 'mid' : ''}`} title="Integrity">{d.pct}%</span>
+                        <li key={d.cid}>
+                          <button type="button" className={cur?.cid === d.cid ? 'is-on' : ''} aria-pressed={cur?.cid === d.cid} title={`${nameAt(startOf(d, now).planet, startOf(d, now).at)}${d.state === 2 ? ` · arrives ${hm(d.arriveAt ?? now)}` : ''}`} onClick={() => { setSelDiv(d.cid); setPicking(false) }}>
+                            <i className={`cqc__pd ${plans[d.cid]?.length ? 'has' : ''}`} />
+                            <span className="cqc__sv"><svg viewBox="0 0 24 24" aria-label="ATK"><path d={ICON.attack} /></svg>{n0(d.atk)}</span>
+                            <span className="cqc__sv"><svg viewBox="0 0 24 24" aria-label="DEF"><path d={ICON.shield} /></svg>{n0(d.def)}</span>
+                            <span className="cqc__ib"><b className={pc <= 0 ? 'z' : pc < 34 ? 'low' : pc < 67 ? 'mid' : ''} style={{ width: `${pc}%` }} /></span>
+                            <span className={`cqc__dp ${d.left <= 0 ? 'z' : ''}`}>{pctOf(d.left, d.gauge)}%</span>
+                          </button>
                         </li>
                       )
                     })}
                   </ul>
-                </div>
-              ))
-            )}
-          </div>
+                )}
 
-          <div className="cqc__plateBox cqc__orders">
-            {!picks.length ? (
-              <p className="cqc__empty">Tick your divisions above to give orders.</p>
-            ) : (
-              <>
-                <span className="cqc__kicker">{picks.length} picked · {n0(picks.reduce((s, d) => s + d.atk, 0))} ATK · {n0(picks.reduce((s, d) => s + d.def, 0))} DEF</span>
-                <div className="cqc__btns">
-                  <button type="button" className={mode === 'move' ? 'is-on' : ''} disabled={!still} title={still ? undefined : 'Pick divisions standing on the same place'} onClick={() => { setMode(mode === 'move' ? null : 'move'); setDest(null) }}>Move</button>
-                  <button type="button" className={mode === 'take' ? 'is-on' : ''} disabled={!canTake} title={canTake ? undefined : 'Pick one division standing on a place it can attack'} onClick={() => setMode(mode === 'take' ? null : 'take')}>Take</button>
-                  <button type="button" className={mode === 'repair' ? 'is-on' : ''} disabled={!atPort || worn <= 0} title={atPort ? undefined : 'Repairs happen at the spaceport'} onClick={() => setMode(mode === 'repair' ? null : 'repair')}>Repair</button>
-                  <button type="button" disabled={spectating || busy || picks.some((d) => d.moving)} title={picks.some((d) => d.moving) ? 'Not while on the way' : 'Take the picked divisions out of the season'} onClick={() => void withdraw()}>Withdraw</button>
-                  <button type="button" onClick={reset}>Clear</button>
-                </div>
-                {mode === 'move' && (
-                  <p className="cqc__plan">
-                    {dest ? `${destName}: arrives in about ${fmtMin(travel)} · ${picks.length} DEF from the in-game balance.` : 'Tap a highlighted place on the chart.'}
-                  </p>
-                )}
-                {mode === 'move' && canJump && (
-                  <div className="cqc__jumps">
-                    <span>Orbital jump · 24 h</span>
-                    {PLANETS.map((pl, i) => i !== p && (
-                      <button key={pl.key} type="button" className={dest?.planet === i ? 'is-on' : ''} onClick={() => setDest({ planet: i, place: data.places.find((x) => x.planet === i && x.hall === 0)?.id ?? 0 })}>{pl.name}</button>
-                    ))}
+                {cur ? (
+                  <div className="cqc__planbox">
+                    <header className="cqc__ph">
+                      <div>
+                        <span className="cqc__kk">{cur.state === 2 ? `Arrives ${hm(cur.arriveAt ?? now)} at` : 'Orders for'}</span>
+                        <b>{nameAt(startOf(cur, now).planet, startOf(cur, now).at)}</b>
+                      </div>
+                      <button type="button" className="cqc__lnk" disabled={spectating || busy || cur.state === 2} title={cur.state === 2 ? 'Not while on the way' : 'Take this division out of the season'} onClick={() => void withdraw(cur)}>Withdraw</button>
+                    </header>
+                    {leaveNote && <p className="cqc__pw"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.warn} /></svg>{leaveNote}</p>}
+                    <ol className="cqc__rail">
+                      {curPlan.length ? curPlan.map((s) => {
+                        const k = s.step.k
+                        const isNow = s.i === 0 && ready(cur) && s.ok && k !== 'wait'
+                        return (
+                          <li key={s.i} className={`k-${k} ${isNow ? 'is-now' : ''} ${s.blocked ? 'is-off' : ''} ${s.fight?.result === 'loss' ? 'is-lose' : ''}`}>
+                            <span className="cqc__nd"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON[k === 'wait' ? 'wait' : k]} /></svg></span>
+                            <span className="cqc__tx">
+                              <b>{stepName(s)}</b>
+                              {!s.blocked && s.fight && <span className={`cqc__tg ${s.fight.result}`}>{OUTCOME[s.fight.result]}</span>}
+                              {!s.blocked && s.step.k === 'repair' && s.ok && (
+                                <>
+                                  <span className="cqc__seg">
+                                    <button type="button" className={(s.step as { full: boolean }).full ? '' : 'is-on'} onClick={() => setRepair(cur, s.i, false)}>Min</button>
+                                    <button type="button" className={(s.step as { full: boolean }).full ? 'is-on' : ''} onClick={() => setRepair(cur, s.i, true)}>Full</button>
+                                  </span>
+                                  <span className="cqc__mu">{formatNumber(s.nanites, s.nanites < 0.1 ? 3 : 2)} N</span>
+                                </>
+                              )}
+                              {!s.blocked && !s.ok && <span className="cqc__tg loss">{s.why}</span>}
+                            </span>
+                            <time>{s.blocked ? '' : k === 'wait' ? 'waits' : k === 'move' ? hm(s.end) : s.start <= now ? 'now' : hm(s.start)}</time>
+                            <button type="button" className="cqc__rm" aria-label={`Remove step ${s.i + 1}`} onClick={() => removeStep(cur, s.i)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.x} /></svg></button>
+                          </li>
+                        )
+                      }) : <li className="is-empty">{picking ? 'Tap a place on the chart' : 'No orders planned'}</li>}
+                    </ol>
+                    {picking && endOf(cur).at === portOf(endOf(cur).planet) && (
+                      <div className="cqc__jumps">
+                        <span>Jump · 24 h</span>
+                        {PLANETS.map((pl, i) => i !== endOf(cur).planet && (
+                          <button key={pl.key} type="button" onClick={() => { addSteps(cur, [{ k: 'move', planet: i, to: portOf(i) }]); setPicking(false) }}>{pl.name}</button>
+                        ))}
+                      </div>
+                    )}
+                    <footer className="cqc__pf">
+                      <div className="cqc__tools" role="toolbar" aria-label="Add a step">
+                        <button type="button" className={picking ? 'is-on' : ''} title="Move: tap a place on the chart" onClick={() => setPicking(!picking)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.move} /></svg><span>{picking ? 'Tap map' : 'Move'}</span></button>
+                        <button type="button" title="Route to the spaceport" onClick={() => tool('port')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={GLYPH.port} /></svg><span>Port</span></button>
+                        <button type="button" title="Repair at the spaceport (Min or Full on the step)" onClick={() => tool('repair')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.repair} /></svg><span>Repair</span></button>
+                        <button type="button" title="Route back to where it is now" onClick={() => tool('back')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.back} /></svg><span>Back</span></button>
+                        <button type="button" title="Attack or take the place it stands on" onClick={() => tool('attack')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.attack} /></svg><span>Attack</span></button>
+                        <button type="button" title="Take the place as soon as it is empty" onClick={() => tool('wait')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.wait} /></svg><span>Wait</span></button>
+                      </div>
+                      <div className="cqc__sum">
+                        {curPlan.length ? (
+                          <>
+                            <span><b>{curPlan.filter((s) => !s.blocked && s.step.k === 'move').length}</b> DEF</span>
+                            {curPlan.some((s) => !s.blocked && s.nanites > 0) && <span><b>{formatNumber(curPlan.reduce((t, s) => t + (s.blocked ? 0 : s.nanites), 0), 2)}</b> Nanites</span>}
+                            <span>{(() => { const l = curPlan[curPlan.length - 1]; return l.blocked || l.end === Infinity ? 'open end' : <>done <b>{hm(l.end)}</b></> })()}</span>
+                            <button type="button" className="cqc__lnk" onClick={() => savePlans((c) => ({ ...c, [cur.cid]: [] }))}>Clear</button>
+                          </>
+                        ) : <span>Add a step to start</span>}
+                      </div>
+                    </footer>
                   </div>
+                ) : (
+                  <p className="cqc__empty">{account ? `No division of yours on ${PLANETS[p].name}.` : 'Connect a wallet to plan orders.'}</p>
                 )}
-                {mode === 'take' && canTake && (() => {
-                  const h = holderOf(at!)
-                  if (!h) return <p className="cqc__plan ok">Empty: yours at once, no fight.</p>
-                  const f = exchange(picks[0], h, fortOf(at!))
-                  return <p className={`cqc__plan ${f.takes ? 'ok' : 'bad'}`}>{f.takes ? 'Takes it' : 'Fails'}: holder −{n0(f.hl)}, yours −{n0(f.al)}{!f.takes && picks[0].atk <= f.fd ? ` (ATK ${n0(picks[0].atk)} not above DEF ${n0(f.fd)})` : ''}. Fought a minute after the order.</p>
-                })()}
-                {mode === 'repair' && <p className="cqc__plan">Repair {picks.length}: {n0(worn)} wear = {formatNumber(worn / 200, 2)} Nanites, back to 100 %.</p>}
-                {mode && (mode !== 'move' || dest) && (
-                  <button type="button" className="cqc__go" disabled={spectating || busy} title={spectating ? 'Read-only: not your account' : undefined} onClick={() => void send()}>
-                    {busy ? 'Signing…' : 'Send order'}
-                  </button>
+
+                {account && open && free.length > 0 && (
+                  <details className="cqc__enrolbox" open={!rows.length}>
+                    <summary>Enrol on {PLANETS[p].name} · {free.length} free · 10 DEF each</summary>
+                    <ul className="cqc__enrol">
+                      {free.map((d) => (
+                        <li key={d.id}>
+                          <label>
+                            <input type="checkbox" checked={enrolPick.has(d.id)} onChange={() => setEnrolPick((s0) => { const x = new Set(s0); if (x.has(d.id)) x.delete(d.id); else x.add(d.id); return x })} />
+                            <span className="cqc__sv"><svg viewBox="0 0 24 24" aria-label="ATK"><path d={ICON.attack} /></svg>{n0(d.atk)}</span>
+                            <span className="cqc__sv"><svg viewBox="0 0 24 24" aria-label="DEF"><path d={ICON.shield} /></svg>{n0(d.def)}</span>
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                    <button type="button" className="cqc__go" disabled={!!enrolWhy || !enrolList.length || busy} title={enrolWhy || undefined} onClick={() => void enrol()}>
+                      {busy && pending === 'conq-enroll' ? 'Signing…' : enrolList.length ? `Enrol ${enrolList.length} · ${enrolCost} DEF` : 'Pick divisions to enrol'}
+                    </button>
+                    {enrolWhy && <p className="cqc__plan bad">{enrolWhy}</p>}
+                  </details>
                 )}
               </>
             )}
+
+            {view === 'place' && selPlace && (() => {
+              const pr = pay(selPlace)
+              return (
+                <div className="cqc__placebox">
+                  <span className="cqc__kicker" style={{ ['--k' as string]: `var(--k-${KIND[selPlace.hall]})` }}>{SECTOR_KINDS[selPlace.hall].kind}{selPlace.seat && selPlace.hall ? ' · seat' : ''}</span>
+                  <dl className="cqc__facts">
+                    {pr && <><dt>Per payout</dt><dd>{formatNumber(pr.amount, pr.amount < 1 ? 4 : 2)} {TOKEN_NAME[pr.tok]} · {selPlace.shares * data.ptsShare} pts</dd></>}
+                    {selPlace.cap > 0 && <><dt>Max cards</dt><dd>{selPlace.cap}</dd></>}
+                    {selHolder && <><dt>Supply</dt><dd className={linked(selPlace.id) ? 'ok' : 'bad'}>{linked(selPlace.id) ? 'Linked: pays' : 'Cut off: pays nothing'}</dd></>}
+                    {(fortOf(selPlace.id) > 0 || selHolder?.mine) && selPlace.hall > 0 && (
+                      <>
+                        <dt>Fort</dt>
+                        <dd>
+                          {fortOf(selPlace.id) ? `Level ${fortOf(selPlace.id)} · +${fortOf(selPlace.id) * 10} % DEF` : 'None'}
+                          {selHolder?.mine && fortOf(selPlace.id) < 5 && (
+                            <button type="button" className="cqc__inline" disabled={spectating || busy || (balance?.def ?? 0) < 15} title={spectating ? 'Read-only: not your account' : (balance?.def ?? 0) < 15 ? 'Needs 15 DEF in the in-game balance' : undefined} onClick={() => void fortify(selPlace.id)}>
+                              Raise · 15 DEF
+                            </button>
+                          )}
+                        </dd>
+                      </>
+                    )}
+                  </dl>
+                  {groups.every(([, l]) => !l.length) ? (
+                    <p className="cqc__empty">{selPlace.hall === 0 ? 'Nobody at the spaceport.' : 'Nobody here, nobody on the way.'}</p>
+                  ) : (
+                    groups.filter(([, l]) => l.length).map(([g, l]) => (
+                      <div key={g} className="cqc__grp">
+                        <span className="cqc__kicker">{g} · {l.length}</span>
+                        <ul>
+                          {l.map((d) => (
+                            <li key={d.cid} className={d.mine ? 'is-me' : ''}>
+                              <span className="cqc__dot" style={{ background: SIDE_COLOR[side(d)] }} />
+                              <span className="cqc__who">
+                                <b style={{ color: d.mine ? SIDE_COLOR.me : undefined }}>{label(d)}</b>
+                                <small>
+                                  {n0(d.atk)} ATK · {n0(g === 'Holding' ? Math.floor(d.def * (1 + 0.1 * fortOf(d.sector))) : d.def)} DEF
+                                  {d.moving ? ` · arrives in ${fmtMin(minutesTo(d))}` : ''}
+                                </small>
+                              </span>
+                              <span className={`cqc__int ${d.pct < 34 ? 'low' : d.pct < 67 ? 'mid' : ''}`} title="Integrity">{d.pct}%</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )
+            })()}
           </div>
-
-          {account && open && (
-            <div className="cqc__plateBox">
-              <span className="cqc__kicker">Enrol on {PLANETS[p].name} · 10 DEF each · in-game balance {n0(balance?.def ?? 0)} DEF</span>
-              {!army ? (
-                <p className="cqc__empty">Reading your divisions…</p>
-              ) : !free.length ? (
-                <p className="cqc__empty">No free division: every built division is on a mission or already in this season.</p>
-              ) : (
-                <>
-                  <ul className="cqc__enrol">
-                    {free.map((d) => (
-                      <li key={d.id}>
-                        <label>
-                          <input type="checkbox" checked={enrolPick.has(d.id)} onChange={() => setEnrolPick((s0) => { const x = new Set(s0); if (x.has(d.id)) x.delete(d.id); else x.add(d.id); return x })} />
-                          <span className="cqc__who">
-                            <b>Division {d.id}</b>
-                            <small>{n0(d.atk)} ATK · {n0(d.def)} DEF · {d.units.length} units</small>
-                          </span>
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
-                  <button type="button" className="cqc__go" disabled={!!enrolWhy || !enrolList.length || busy} title={enrolWhy || undefined} onClick={() => void enrol()}>
-                    {busy && pending === 'conq-enroll' ? 'Signing…' : enrolList.length ? `Enrol ${enrolList.length} · ${enrolCost} DEF` : 'Pick divisions to enrol'}
-                  </button>
-                  {enrolWhy && <p className="cqc__plan bad">{enrolWhy}</p>}
-                </>
-              )}
-            </div>
-          )}
-
-          <details className="cqc__legend">
-            <summary>Legend</summary>
-            <ul>
-              <li><i style={{ background: SIDE_COLOR.me }} />You</li>
-              <li><i style={{ background: SIDE_COLOR.us }} />Your alliance</li>
-              <li><i style={{ background: SIDE_COLOR.foe }} />Other alliances</li>
-              <li><i style={{ background: SIDE_COLOR.solo }} />No alliance</li>
-              <li>Big pins are each hall's seat; <b>+n</b> divisions there or on the way</li>
-              <li>Dashed road: open · solid: one side holds both ends</li>
-            </ul>
-          </details>
         </aside>
+        {rows.length > 0 && (() => {
+          const T0 = now - 30 * 60000, T1 = now + 24 * 3600000, X = (v: number) => ((Math.min(Math.max(v, T0), T1) - T0) / (T1 - T0)) * 100
+          const ticks: number[] = []
+          for (let v = tickAfter(T0); v < T1; v += (24 / PAYOUT_HOURS_UTC.length) * 3600000) ticks.push(v)
+          return (
+            <details className="cqc__tl">
+              <summary>Timeline</summary>
+              <div className="cqc__scrollx">
+                <div className="cqc__lanes">
+                  {rows.map((d) => {
+                    const sc = sched.get(d.cid) ?? []
+                    return (
+                      <div key={d.cid} className="cqc__lane">
+                        <b>{kshort(d.atk)} / {kshort(d.def)}</b>
+                        <div className="cqc__track">
+                          {d.state === 2 && <span className="cqc__blk mv" style={{ left: `${X(now)}%`, width: `${X(d.arriveAt ?? now) - X(now)}%` }}>→ {nameAt(d.toPlanet, d.toSector)}</span>}
+                          {sc.filter((s) => !s.blocked).map((s) => s.step.k === 'wait'
+                            ? <span key={s.i} className="cqc__blk wt" style={{ left: `${X(s.start)}%`, right: 0 }}>waits</span>
+                            : <span key={s.i} className={`cqc__blk ${s.step.k === 'move' ? 'mv' : s.step.k === 'repair' ? 'rp' : s.fight && (s.fight.result === 'loss' || s.fight.result === 'draw') ? 'tk lose' : 'tk'}`} style={{ left: `${X(s.start)}%`, width: `${Math.max(1.4, X(s.end) - X(s.start))}%` }} title={stepName(s)}>{s.step.k === 'move' ? `→ ${nameAt(s.planet, s.at)}` : ''}</span>)}
+                        </div>
+                      </div>
+                    )
+                  })}
+                  <div className="cqc__marks">
+                    {ticks.map((v) => <span key={v} className="cqc__tick" style={{ left: `${X(v)}%` }}><span>{hm(v)}</span></span>)}
+                    <span className="cqc__nowl" style={{ left: `${X(now)}%` }}><span>now</span></span>
+                  </div>
+                </div>
+              </div>
+            </details>
+          )
+        })()}
       </div>
     </section>
   )

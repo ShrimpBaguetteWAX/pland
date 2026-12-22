@@ -1,0 +1,157 @@
+import { useCallback, useEffect, useState } from 'react'
+
+import type { CqDivision, CqPlace } from '@/data/conquest'
+
+/*
+ * Conquest order plans. The contract only takes orders that can run now (a division moves one road at
+ * a time, repairs at the spaceport, attacks the place it stands on), so a plan is a queue kept in this
+ * browser, per account and season; each step is sent once the division is ready for it.
+ */
+
+export type Step =
+  | { k: 'move'; planet: number; to: number }
+  | { k: 'repair'; full: boolean }
+  | { k: 'attack' }
+  | { k: 'wait' }
+
+export type Plans = Record<number, Step[]>
+
+/** What the planner needs to know about a division: where it is, how strong, how worn. */
+export interface PlanDiv extends CqDivision {
+  gauge: number
+  left: number
+}
+export interface Holder {
+  cid: number
+  owner: string
+  team: string
+  atk: number
+  def: number
+  left: number
+  fort: number
+}
+
+export type Outcome = 'win' | 'ko' | 'draw' | 'loss'
+export const OUTCOME: Record<Outcome, string> = { win: 'Win', ko: 'KO Win', draw: 'Draw', loss: 'Loss' }
+
+export interface Planned {
+  step: Step
+  i: number
+  start: number
+  end: number
+  planet: number
+  at: number
+  /** integrity points left after this step */
+  left: number
+  ok: boolean
+  why: string
+  /** steps after a lost fight or a wait do not run */
+  blocked: boolean
+  nanites: number
+  /** thousandths of a Nanite, as the repair action takes it */
+  amount: number
+  /** win: takes it · ko: takes it, holder at 0 · draw: both at 0 · loss: holder keeps it */
+  fight: { takes: boolean; fd: number; result: Outcome } | null
+  holder: Holder | null
+}
+
+export const roadMinutes = (move: number) => 120 + Math.floor((17 * move) / 100)
+export const JUMP_MINUTES = 24 * 60
+
+export function fight(att: { atk: number; def: number; left: number }, ho: Holder) {
+  const fd = Math.floor(ho.def * (1 + 0.1 * ho.fort))
+  const hl = Math.min(ho.left, Math.max((att.atk - Math.floor(fd / 2)) * 25, Math.floor(att.atk / 10) * 25))
+  const al = Math.min(att.left, Math.max((ho.atk - Math.floor(att.def / 2)) * 25, Math.floor(ho.atk / 10) * 25))
+  return { takes: (att.atk > fd && hl > al) || hl >= ho.left, hl, al, fd }
+}
+
+/** Shortest road route between two places of one planet (place ids, start excluded). */
+export function route(places: CqPlace[], planet: number, from: number, to: number): number[] {
+  const pls = places.filter((x) => x.planet === planet)
+  const prev = new Map<number, number>([[from, -1]])
+  const q = [from]
+  while (q.length) {
+    const c = q.shift()!
+    if (c === to) break
+    for (const o of pls.find((x) => x.id === c)?.steps ?? []) if (!prev.has(o)) { prev.set(o, c); q.push(o) }
+  }
+  if (!prev.has(to)) return []
+  const out: number[] = []
+  for (let c = to; c !== from && c !== -1; c = prev.get(c)!) out.unshift(c)
+  return out
+}
+
+/** Where a division stands once it is done with what it is doing now. */
+export function startOf(d: PlanDiv, now: number) {
+  const moving = d.state === 2
+  return { planet: moving ? d.toPlanet : d.planet, at: moving ? d.toSector : d.sector, t: moving ? Math.max(now, d.arriveAt ?? now) : now }
+}
+
+/**
+ * Lays a plan out in time and checks each step against the board as it is now: holders are today's,
+ * fights use the contract's exchange, integrity carries from fight to fight.
+ */
+export function schedule(d: PlanDiv, plan: Step[], now: number, ctx: { portOf: (planet: number) => number; holderAt: (planet: number, place: number) => Holder | null; team: string; capOf: (planet: number, place: number) => number }): Planned[] {
+  let { planet, at, t } = startOf(d, now)
+  let left = d.left
+  let stop = false
+  return plan.map((step, i) => {
+    const r: Planned = { step, i, start: t, end: t, planet, at, left, ok: true, why: '', blocked: stop, nanites: 0, amount: 0, fight: null, holder: null }
+    if (stop) {
+      if (step.k === 'move') { planet = step.planet; at = step.to; r.planet = planet; r.at = at }
+      return r
+    }
+    if (step.k === 'move') {
+      const jump = step.planet !== planet
+      if (jump && at !== ctx.portOf(planet)) { r.ok = false; r.why = 'jumps leave from a spaceport' }
+      r.end = t + (jump ? JUMP_MINUTES : roadMinutes(d.move)) * 60000
+      planet = step.planet; at = step.to; t = r.end
+    } else if (step.k === 'repair') {
+      if (at !== ctx.portOf(planet)) { r.ok = false; r.why = 'not at a spaceport' }
+      const wear = d.gauge - left
+      const fix = step.full ? wear : left > 0 ? 0 : Math.min(1, wear)
+      r.amount = fix * 5
+      r.nanites = fix / 200
+      if (r.ok) left += fix
+    } else if (step.k === 'attack' || step.k === 'wait') {
+      const ho = ctx.holderAt(planet, at)
+      r.holder = ho
+      r.end = t + 60000
+      if (at === ctx.portOf(planet)) { r.ok = false; r.why = 'spaceport' }
+      else if (left <= 0) { r.ok = false; r.why = '0 integrity' }
+      else if (ctx.capOf(planet, at) && d.cards > ctx.capOf(planet, at)) { r.ok = false; r.why = `max ${ctx.capOf(planet, at)} cards` }
+      else if (ho && ho.cid !== d.cid && ho.team === ctx.team) { r.ok = false; r.why = 'allied place' }
+      else if (step.k === 'wait') { r.end = Infinity; stop = true }
+      else if (ho && ho.cid !== d.cid) {
+        const f = fight({ atk: d.atk, def: d.def, left }, ho)
+        const result: Outcome = !f.takes ? 'loss' : f.al >= left ? 'draw' : f.hl >= ho.left ? 'ko' : 'win'
+        r.fight = { takes: f.takes, fd: f.fd, result }
+        left = Math.max(0, left - f.al)
+        if (result === 'loss' || result === 'draw') stop = true
+      }
+      else if (!ho && step.k === 'attack') r.fight = { takes: true, fd: 0, result: 'win' }
+      if (step.k === 'attack') t = r.end
+    }
+    r.left = left
+    return r
+  })
+}
+
+/** Plans kept in this browser, per account and season. */
+export function usePlans(account: string, season: number) {
+  const key = `pd-conq-plans:${account}:${season}`
+  const read = useCallback((): Plans => {
+    try { return JSON.parse(localStorage.getItem(key) ?? '{}') as Plans } catch { return {} }
+  }, [key])
+  const [plans, setPlans] = useState<Plans>(read)
+  useEffect(() => setPlans(read()), [read])
+  const save = useCallback((f: (p: Plans) => Plans) => {
+    setPlans((cur) => {
+      const next = f(cur)
+      for (const k of Object.keys(next)) if (!next[Number(k)]?.length) delete next[Number(k)]
+      try { localStorage.setItem(key, JSON.stringify(next)) } catch { /* private mode: plans last for this visit */ }
+      return next
+    })
+  }, [key])
+  return [plans, save] as const
+}
