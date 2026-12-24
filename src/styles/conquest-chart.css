@@ -755,3 +755,23 @@ html.cqc-full .cqc__tl[open] .cqc__lanes { max-height: 30vh; overflow-y: auto; }
 .cqc__tr { flex-wrap: wrap; justify-content: flex-end; width: min(310px, 48%); }
 .cqc__tr .cqc__hold { order: 9; flex: 1 0 100%; width: auto; }
 @media (max-width: 760px) { .cqc__tr .cqc__hold { position: static; width: auto; } }
+
+/* orders toolbar at the top of the dock */
+.cqc__tools.is-top { flex: none; border-bottom: 1px solid var(--line); background: var(--plate); }
+/* which divisions the Orders list shows */
+.cqc__dfil { display: grid; flex: none; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.cqc__dfil button { display: flex; gap: 5px; align-items: center; justify-content: center; min-width: 0; height: 26px; padding: 0 4px; border: 1px solid transparent; background: none; color: var(--steel-300); font-family: var(--display) !important; font-weight: 700; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; overflow: hidden; cursor: pointer; }
+.cqc__dfil button b { font-family: var(--data); font-size: 11px; color: var(--steel-100); }
+.cqc__dfil button:hover { color: var(--chrome); }
+.cqc__dfil button.is-on { border-color: var(--line-hi); background: var(--plate); color: var(--chrome); }
+.cqc__dfil button.is-warn b { color: var(--alert); }
+.cqc__dfil button:focus-visible { outline: 2px solid var(--cyan-hi); outline-offset: -2px; }
+.cqc__dnone { flex: none; margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--line); color: var(--steel-300); font-size: 12.5px; }
+/* divisions standing on the selected land */
+.cqc__divs button.is-here { background: color-mix(in srgb, var(--cyan-hi) 9%, transparent); box-shadow: inset -3px 0 0 var(--cyan-hi); }
+.cqc__de.is-at { color: var(--steel-100); font-weight: 700; }
+/* your divisions in the Place tab open their orders */
+.cqc__grp li { position: relative; }
+.cqc__rowbtn { position: absolute; inset: 0; z-index: 1; padding: 0; border: 0; background: none; cursor: pointer; }
+.cqc__rowbtn:hover { background: color-mix(in srgb, var(--me) 8%, transparent); }
+.cqc__rowbtn:focus-visible { outline: 2px solid var(--cyan-hi); outline-offset: -2px; }

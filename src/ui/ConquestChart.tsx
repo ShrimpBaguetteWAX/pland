@@ -160,6 +160,8 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     return () => { root.classList.remove('cqc-full'); window.removeEventListener('keydown', key); document.removeEventListener('fullscreenchange', left) }
   }, [full])
   const [selDiv, setSelDiv] = useState<number | null>(null)
+  /** Which of your divisions the Orders list shows: this planet, the selected land, idle ones (any planet), or ones at 0 integrity. */
+  const [dfilter, setDfilter] = useState<'all' | 'here' | 'idle' | 'zero'>('all')
   const [picking, setPicking] = useState(false)
   const [hover, setHover] = useState<number | null>(null)
   /** A division on the way whose path is highlighted (clicked marker, or the selected own division). */
@@ -419,7 +421,22 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   })
 
   const rows = myDivs.filter((d) => startOf(d, now).planet === p)
-  const cur = rows.find((d) => d.cid === selDiv) ?? rows[0] ?? null
+  const arrived = (d: PlanDiv) => d.state !== 2 || (d.arriveAt ?? Infinity) <= now
+  /** Standing on the selected land (not just heading there). */
+  const onSel = (d: PlanDiv) => arrived(d) && startOf(d, now).planet === p && startOf(d, now).at === sel
+  /** Doing nothing: not on the way, not holding a land, no orders planned, still has integrity. */
+  const isIdle = (d: PlanDiv) => d.left > 0 && arrived(d) && d.state !== 1 && !(plans[d.cid]?.length)
+  const lists = { all: rows, here: rows.filter(onSel), idle: myDivs.filter(isIdle), zero: myDivs.filter((d) => d.left <= 0) }
+  const shown = lists[dfilter]
+  const cur = rows.find((d) => d.cid === selDiv) ?? shown.find((d) => startOf(d, now).planet === p) ?? rows[0] ?? null
+  /** Select one of your divisions, switching to its planet if it is elsewhere. */
+  const pickDiv = (d: PlanDiv) => {
+    const pl = startOf(d, now).planet
+    if (pl !== p) setPlanet(pl)
+    setSelDiv(d.cid)
+    setPicking(false)
+    setTab('orders')
+  }
   const curPlan = cur ? (sched.get(cur.cid) ?? []) : []
   const endOf = (d: PlanDiv) => { const sc = sched.get(d.cid) ?? []; const l = sc[sc.length - 1]; const st = startOf(d, now); return l ? { planet: l.planet, at: l.at } : { planet: st.planet, at: st.at } }
   const addSteps = (d: PlanDiv, steps: Step[]) => { if (steps.length) savePlans((c) => ({ ...c, [d.cid]: [...(c[d.cid] ?? []), ...steps] })) }
@@ -803,21 +820,43 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
               <button type="button" role="tab" aria-selected={view === 'place'} className={view === 'place' ? 'is-on' : ''} onClick={() => setTab('place')}>{selPlace ? `${nameOf(selPlace)} · ${fullNameOf(selPlace)}` : 'Place'}</button>
             </div>
 
+            {view === 'orders' && cur && (
+              <div className="cqc__tools is-top" role="toolbar" aria-label={`Add a step for the selected division`}>
+                <button type="button" className={picking ? 'is-on' : ''} title="Move: tap a place on the chart" onClick={() => setPicking(!picking)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.move} /></svg><span>{picking ? 'Tap map' : 'Move'}</span></button>
+                <button type="button" title="Route to the spaceport" onClick={() => tool('port')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={GLYPH.port} /></svg><span>Port</span></button>
+                <button type="button" title="Repair at the spaceport (Min or Full on the step)" onClick={() => tool('repair')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.repair} /></svg><span>Repair</span></button>
+                <button type="button" title="Route back to where it is now" onClick={() => tool('back')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.back} /></svg><span>Back</span></button>
+                <button type="button" title="Attack or take the place it stands on" onClick={() => tool('attack')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.attack} /></svg><span>Attack</span></button>
+                <button type="button" title="Take the place as soon as it is empty" onClick={() => tool('wait')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.wait} /></svg><span>Wait</span></button>
+              </div>
+            )}
             {view === 'orders' && (
               <>
-                {rows.length > 0 && (
-                  <ul className="cqc__divs" aria-label={`Your divisions on ${PLANETS[p].name}`}>
-                    {rows.map((d) => {
+                {myDivs.length > 0 && (
+                  <div className="cqc__dfil" role="tablist" aria-label="Which divisions">
+                    {([['all', PLANETS[p].name.slice(0, 3)], ['here', selPlace ? nameOf(selPlace) : 'Here'], ['idle', 'Idle'], ['zero', '0 %']] as const).map(([k, l]) => (
+                      <button key={k} type="button" role="tab" aria-selected={dfilter === k} className={`${dfilter === k ? 'is-on' : ''} ${k === 'zero' && lists.zero.length ? 'is-warn' : ''}`} title={k === 'all' ? `Your divisions on ${PLANETS[p].name}` : k === 'here' ? 'Standing on the selected land' : k === 'idle' ? 'Doing nothing: not moving, not holding, no orders (all planets)' : 'No integrity left (all planets)'} onClick={() => setDfilter(k)}>
+                        {l}<b>{lists[k].length}</b>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {myDivs.length > 0 && !shown.length && (
+                  <p className="cqc__dnone">{dfilter === 'here' ? 'None of yours on this land.' : dfilter === 'idle' ? 'No idle divisions.' : dfilter === 'zero' ? 'None at 0 integrity.' : `None of yours on ${PLANETS[p].name}.`}</p>
+                )}
+                {shown.length > 0 && (
+                  <ul className="cqc__divs" aria-label="Your divisions">
+                    {shown.map((d) => {
                       const pc = (d.left / d.gauge) * 100
                       return (
                         <li key={d.cid}>
-                          <button type="button" className={cur?.cid === d.cid ? 'is-on' : ''} aria-pressed={cur?.cid === d.cid} title={`${nameAt(startOf(d, now).planet, startOf(d, now).at)}${d.state === 2 ? ` · arrives ${hm(d.arriveAt ?? now)}` : ''}`} onClick={() => { setSelDiv(d.cid); setPicking(false) }}>
+                          <button type="button" className={`${cur?.cid === d.cid ? 'is-on' : ''} ${dfilter === 'all' && onSel(d) ? 'is-here' : ''}`} aria-pressed={cur?.cid === d.cid} title={`${PLANETS[startOf(d, now).planet].name} ${nameAt(startOf(d, now).planet, startOf(d, now).at)}${d.state === 2 && !arrived(d) ? ` · arrives ${hm(d.arriveAt ?? now)}` : ''}`} onClick={() => pickDiv(d)}>
                             <i className={`cqc__pd ${plans[d.cid]?.length ? 'has' : ''}`} />
                             <span className="cqc__sv"><svg viewBox="0 0 24 24" aria-label="ATK"><path d={ICON.attack} /></svg>{n0(d.atk)}</span>
                             <span className="cqc__sv"><svg viewBox="0 0 24 24" aria-label="DEF"><path d={ICON.shield} /></svg>{n0(d.def)}</span>
                             <span className="cqc__ib"><b className={pc <= 0 ? 'z' : pc < 34 ? 'low' : pc < 67 ? 'mid' : ''} style={{ width: `${pc}%` }} /></span>
                             <span className={`cqc__dp ${d.left <= 0 ? 'z' : ''}`}>{pctOf(d.left, d.gauge)}%</span>
-                            <span className="cqc__de">{d.state === 2 && d.arriveAt ? (d.arriveAt <= now ? 'arrived' : fmtMin(Math.round((d.arriveAt - now) / 60000))) : ''}</span>
+                            <span className={`cqc__de ${arrived(d) ? 'is-at' : ''}`}>{!arrived(d) ? fmtMin(Math.round(((d.arriveAt ?? now) - now) / 60000)) : `${startOf(d, now).planet !== p ? `${PLANETS[startOf(d, now).planet].name.slice(0, 3)} ` : ''}${nameAt(startOf(d, now).planet, startOf(d, now).at)}`}</span>
                           </button>
                         </li>
                       )
@@ -871,14 +910,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                       </div>
                     )}
                     <footer className="cqc__pf">
-                      <div className="cqc__tools" role="toolbar" aria-label="Add a step">
-                        <button type="button" className={picking ? 'is-on' : ''} title="Move: tap a place on the chart" onClick={() => setPicking(!picking)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.move} /></svg><span>{picking ? 'Tap map' : 'Move'}</span></button>
-                        <button type="button" title="Route to the spaceport" onClick={() => tool('port')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={GLYPH.port} /></svg><span>Port</span></button>
-                        <button type="button" title="Repair at the spaceport (Min or Full on the step)" onClick={() => tool('repair')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.repair} /></svg><span>Repair</span></button>
-                        <button type="button" title="Route back to where it is now" onClick={() => tool('back')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.back} /></svg><span>Back</span></button>
-                        <button type="button" title="Attack or take the place it stands on" onClick={() => tool('attack')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.attack} /></svg><span>Attack</span></button>
-                        <button type="button" title="Take the place as soon as it is empty" onClick={() => tool('wait')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.wait} /></svg><span>Wait</span></button>
-                      </div>
                       <div className="cqc__sum">
                         {curPlan.length ? (
                           <>
@@ -950,6 +981,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                         <ul>
                           {l.map((d) => (
                             <li key={d.cid} className={d.mine ? 'is-me' : ''}>
+                              {d.mine && <button type="button" className="cqc__rowbtn" aria-label="Give this division orders" title="Give orders" onClick={() => { const m = myDivs.find((x) => x.cid === d.cid); if (m) { setDfilter(onSel(m) ? 'here' : 'all'); pickDiv(m) } }} />}
                               <span className="cqc__dot" style={{ background: SIDE_COLOR[side(d)] }} />
                               <span className="cqc__who">
                                 <b style={{ color: d.mine ? SIDE_COLOR.me : undefined }}>{label(d)}</b>
