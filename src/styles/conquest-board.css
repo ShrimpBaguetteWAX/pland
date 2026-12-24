@@ -91,7 +91,6 @@
 .cqc__plate { pointer-events: none; }
 .cqc__plate .bn { font: 700 23px var(--print); letter-spacing: 0.06em; text-transform: uppercase; fill: var(--ink); text-anchor: middle; }
 .cqc__plate .bn2 { font: 700 16px var(--text); fill: #3d3226; text-anchor: middle; }
-.cqc__ret { fill: none; stroke: var(--cream); stroke-width: 4.5; pointer-events: none; }
 .cqc__stand { fill: none; stroke: var(--me); stroke-width: 4; stroke-dasharray: 6 6; pointer-events: none; }
 .cqc__threat { pointer-events: auto; }
 .cqc__planpath path { fill: none; stroke: var(--me); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 2 12; }
@@ -391,6 +390,12 @@ html.cqc-hidebars .mnav { transform: translateY(110%); }
 .cqc__borders .b-land { stroke: rgba(10, 8, 6, 0.62); stroke-width: 2.2; }
 .cqc__borders .b-hall { stroke: #0b0908; stroke-width: 4; }
 .cqc__borders .b-coast { stroke: #0b0908; stroke-width: 5; }
+
+/* the picked land, highlighted whole */
+.cqc__selland path { pointer-events: none; stroke-linejoin: round; }
+.cqc__selland .edge { fill: none; stroke: var(--cream); stroke-width: 3; }
+.cqc__selland .shadow { fill: rgba(0, 0, 0, 0.6); }
+.cqc__selland .lift { fill: rgba(255, 248, 230, 0.16); }
 
 /* mercenaries in a division */
 .cqc__mc { justify-self: start; min-width: 22px; font: 700 15px var(--label); font-variant-numeric: tabular-nums; color: var(--me); }

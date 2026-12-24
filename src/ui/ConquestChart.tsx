@@ -10,6 +10,7 @@ import { formatNumber } from '@/lib/format'
 import { useTransaction } from '@/wallet/useTransaction'
 
 import { GH, GW, paintBoard, RES, useBoardFields, VH, VW, VX, VY } from './conquestBoard'
+import { outlineOf } from './conquestTrace'
 import { OUTCOME, pathLength, route, routeLength, travelMinutes, schedule, startOf, usePlans, type Holder, type PlanDiv, type Planned, type Step, attackNeeds, attackRun } from './conquestPlan'
 
 import '../styles/conquest-board.css'
@@ -681,6 +682,12 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
 
   // ---- the board: printed lands (canvas, repainted when a land changes hands) under one svg ----
   const fields = useBoardFields(p, places)
+  /** The picked land's own outline, traced from the owner grid. */
+  const selOutline = useMemo(() => {
+    if (!fields || sel === null) return ''
+    const k = fields.ids.indexOf(sel)
+    return k < 0 ? '' : outlineOf(fields.owners, k)
+  }, [fields, sel])
   /** The land under the pointer, from the owner grid; null over the sea. */
   const landAt = (e: React.MouseEvent<SVGElement>): number | null => {
     const svg = (e.currentTarget as SVGGraphicsElement).ownerSVGElement, m = svg?.getScreenCTM()
@@ -1062,7 +1069,18 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   const pl = at.planet === p ? placeOf(at.at) : undefined
                   return pl ? <circle className="cqc__stand" cx={pl.x} cy={pl.y} r={pl.seat ? 32 : 20} /> : null
                 })()}
-                {selPlace && selPlace.planet === p && <path className="cqc__ret" transform={`translate(${selPlace.x} ${selPlace.y})`} d={selPlace.seat ? 'M-52 -36V-52H-36M36 -52H52V-36M52 36V52H36M-36 52H-52V36' : 'M-46 -30V-46H-30M30 -46H46V-30M46 30V46H30M-30 46H-46V30'} />}
+                {selOutline && selPlace && selPlace.planet === p && (() => {
+                  const frame = `M${vb.x} ${vb.y}h${vb.w}v${vb.h}h${-vb.w}Z`
+                  return (
+                    <g className="cqc__selland" aria-hidden="true">
+                      <defs>
+                        <clipPath id="cqc-selout"><path d={frame + selOutline} clipRule="evenodd" /></clipPath>
+                      </defs>
+                      {/* raised tile: lighter, a cream edge, a hard shadow on the neighbours */}
+                      <><g clipPath="url(#cqc-selout)"><path className="shadow" d={selOutline} transform="translate(10 13)" /></g><path className="lift" d={selOutline} /><path className="edge" d={selOutline} /></>
+                    </g>
+                  )
+                })()}
 
                 {/* who holds: the picked land always, every foe's land with Players on */}
                 {places.map((pl) => {

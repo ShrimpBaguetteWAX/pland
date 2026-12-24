@@ -7,6 +7,7 @@
  */
 
 import { GH, GW, RES, SH, SRES, SW, VH, VW, VX, VY, type BoardIn, type BoardLines, type BoardOut } from './conquestBoardGrid'
+import { trace } from './conquestTrace'
 
 let seed = 1
 function hash(x: number, y: number) {
@@ -95,96 +96,10 @@ function owners(places: BoardIn['places']) {
   return o
 }
 
-/**
- * The borders as vector lines: walk the cell edges where the owner changes, chain them into polylines
- * (per kind: inside a hall, between halls, coast), straighten the grid's stair steps and round them off.
- */
+/** The borders as vector lines, by kind: inside a hall, between halls, coast. */
 function lines(o: Int16Array, places: BoardIn['places']): BoardLines {
-  const kinds: Map<number, number[]>[] = [new Map(), new Map(), new Map()]
-  const segs: [number, number, number, number][][] = [[], [], []]
-  const kindOf = (a: number, b: number) => (a < 0 || b < 0 ? 2 : places[a].hall !== places[b].hall ? 1 : 0)
-  const add = (k: number, x0: number, y0: number, x1: number, y1: number) => {
-    const id = segs[k].length
-    segs[k].push([x0, y0, x1, y1])
-    for (const v of [y0 * (GW + 1) + x0, y1 * (GW + 1) + x1]) { const m = kinds[k]; const l = m.get(v); if (l) l.push(id); else m.set(v, [id]) }
-  }
-  const at = (x: number, y: number) => (x < 0 || y < 0 || x >= GW || y >= GH ? -1 : o[y * GW + x])
-  for (let y = 0; y <= GH; y++) for (let x = 0; x <= GW; x++) {
-    // edge between (x-1,y) and (x,y): vertical, from vertex (x,y) to (x,y+1)
-    if (y < GH) { const a = at(x - 1, y), b = at(x, y); if (a !== b) add(kindOf(a, b), x, y, x, y + 1) }
-    // edge between (x,y-1) and (x,y): horizontal, from vertex (x,y) to (x+1,y)
-    if (x < GW) { const a = at(x, y - 1), b = at(x, y); if (a !== b) add(kindOf(a, b), x, y, x + 1, y) }
-  }
-  const out: string[] = []
-  for (let k = 0; k < 3; k++) {
-    const m = kinds[k], sg = segs[k], used = new Uint8Array(sg.length)
-    const key = (x: number, y: number) => y * (GW + 1) + x
-    const walk = (start: number, id: number) => {
-      const pts: number[] = []
-      let v = start
-      pts.push(v % (GW + 1), Math.floor(v / (GW + 1)))
-      while (id >= 0 && !used[id]) {
-        used[id] = 1
-        const [x0, y0, x1, y1] = sg[id]
-        v = key(x0, y0) === v ? key(x1, y1) : key(x0, y0)
-        pts.push(v % (GW + 1), Math.floor(v / (GW + 1)))
-        const nx = m.get(v)!
-        id = nx.length === 2 ? (nx[0] === id ? nx[1] : nx[0]) : -1
-      }
-      return pts
-    }
-    const chains: number[][] = []
-    // open chains first (from ends and junctions), then the closed loops left over
-    for (const [v, l] of m) if (l.length !== 2) for (const id of l) if (!used[id]) chains.push(walk(v, id))
-    for (let id = 0; id < sg.length; id++) if (!used[id]) chains.push(walk(key(sg[id][0], sg[id][1]), id))
-    let d = ''
-    for (const c of chains) {
-      const closed = c.length > 4 && c[0] === c[c.length - 2] && c[1] === c[c.length - 1]
-      const p = chaikin(chaikin(chaikin(simplify(c, 0.9), closed), closed), closed)
-      d += 'M' + (p[0] * RES + VX).toFixed(1) + ' ' + (p[1] * RES + VY).toFixed(1)
-      for (let i = 2; i < p.length; i += 2) d += 'L' + (p[i] * RES + VX).toFixed(1) + ' ' + (p[i + 1] * RES + VY).toFixed(1)
-      if (closed) d += 'Z'
-    }
-    out.push(d)
-  }
-  return { land: out[0], hall: out[1], coast: out[2] }
-}
-
-/** Douglas–Peucker on a flat [x,y,…] list: turns the grid's stair steps into straight runs. */
-function simplify(p: number[], tol: number): number[] {
-  const n = p.length / 2
-  if (n < 3) return p
-  const keep = new Uint8Array(n)
-  keep[0] = keep[n - 1] = 1
-  const stack: [number, number][] = [[0, n - 1]]
-  while (stack.length) {
-    const [a, b] = stack.pop()!
-    const ax = p[a * 2], ay = p[a * 2 + 1], bx = p[b * 2], by = p[b * 2 + 1]
-    const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy) || 1
-    let far = -1, fd = tol
-    for (let i = a + 1; i < b; i++) {
-      const dd = dx === 0 && dy === 0 ? Math.hypot(p[i * 2] - ax, p[i * 2 + 1] - ay) : Math.abs(dy * (p[i * 2] - ax) - dx * (p[i * 2 + 1] - ay)) / len
-      if (dd > fd) { fd = dd; far = i }
-    }
-    if (far >= 0) { keep[far] = 1; stack.push([a, far], [far, b]) }
-  }
-  const r: number[] = []
-  for (let i = 0; i < n; i++) if (keep[i]) r.push(p[i * 2], p[i * 2 + 1])
-  return r
-}
-
-/** One round of Chaikin corner cutting (ends kept on open lines). */
-function chaikin(p: number[], closed: boolean): number[] {
-  const n = p.length / 2
-  if (n < 3) return p
-  const r: number[] = closed ? [] : [p[0], p[1]]
-  for (let i = 0; i < n - 1; i++) {
-    const ax = p[i * 2], ay = p[i * 2 + 1], bx = p[i * 2 + 2], by = p[i * 2 + 3]
-    r.push(ax * 0.75 + bx * 0.25, ay * 0.75 + by * 0.25, ax * 0.25 + bx * 0.75, ay * 0.25 + by * 0.75)
-  }
-  if (closed) r.push(r[0], r[1])
-  else r.push(p[n * 2 - 2], p[n * 2 - 1])
-  return r
+  const [land, hall, coast] = trace(o, (a, b) => (a < 0 || b < 0 ? 2 : places[a].hall !== places[b].hall ? 1 : 0), 3)
+  return { land, hall, coast }
 }
 
 self.onmessage = (e: MessageEvent<BoardIn>) => {
