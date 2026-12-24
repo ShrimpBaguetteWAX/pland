@@ -38,15 +38,9 @@ const GROUND: [string, string][] = [
   ['#22100a', '#c85f2c'],
   ['#1d1b0e', '#bba65e']
 ]
-/** Divisions on the way: a shape per side (yours an arrowhead, allies a curved dart, others a kite), drawn bigger the stronger they are. */
-const MARK_SHAPE: Record<string, string> = {
-  me: 'M-13 -12 15 0 -13 12 -6 0z',
-  us: 'M-12 -11 Q6 -12 16 0 Q6 12 -12 11 L-5 0z',
-  foe: 'M-13 0 -1 -12 17 0 -1 12z',
-  solo: 'M-13 0 -1 -12 17 0 -1 12z'
-}
 /** Four sizes by ATK + DEF: under 200, under 1 000, under 3 000, above. */
 const sizeTier = (d: { atk: number; def: number }) => { const s = d.atk + d.def; return s < 200 ? 0 : s < 1000 ? 1 : s < 3000 ? 2 : 3 }
+/** Divisions on the way: a ringed token (side colour) with a heading arrow, drawn bigger the stronger they are. */
 const MARK_SCALE = [1.05, 1.4, 1.8, 2.3]
 /**
  * Place codes: one letter per sector (same order on every planet; A is always the spaceport), chosen so
@@ -604,13 +598,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const [players, setPlayers] = useState(() => { try { return localStorage.getItem('pd-conq-players') !== 'off' } catch { return true } })
   const togglePlayers = () => setPlayers((v) => { try { localStorage.setItem('pd-conq-players', v ? 'off' : 'on') } catch { /* ignore */ } return !v })
   const toggleNames = () => setNames((v) => { try { localStorage.setItem('pd-conq-names', v ? 'off' : 'on') } catch { /* ignore */ } return !v })
-  const chevrons = (a: CqPlace, b: CqPlace, n: number) => {
-    const ang = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
-    return Array.from({ length: n }, (_, i) => {
-      const f = (i + 1) / (n + 1)
-      return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, ang }
-    })
-  }
 
   const selPlace = placeOf(sel) ?? places[0]
   const selHolder = selPlace ? holderOf(selPlace.id) : null
@@ -741,22 +728,26 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
               {/* the selected division's route last, so it draws on top of the others */}
               {[...onRoad].sort((r1, r2) => Number(r1.d.cid === focusCid) - Number(r2.d.cid === focusCid)).map(({ d, pts, seg, x, y, ang }) => (
                 <g key={d.cid} className={`cqc__route ${focusCid === d.cid ? 'is-focus' : focus !== null ? 'is-dim' : ''}`} stroke={SIDE_COLOR[side(d)]}>
-                  {focusCid === d.cid && (
-                    <>
-                      <polyline className="todo" points={[{ x, y }, ...pts.slice(seg + 1)].map((q) => `${q.x},${q.y}`).join(' ')} />
-                      <circle className="dest" cx={pts[pts.length - 1].x} cy={pts[pts.length - 1].y} r="40" />
-                    </>
-                  )}
+                  {/* hairline path: travelled part faint, the rest dashed; the division itself is a ringed token */}
                   <polyline className="done" points={[...pts.slice(0, seg + 1), { x, y }].map((q) => `${q.x},${q.y}`).join(' ')} />
-                  {pts.slice(seg).flatMap((q, i, arr) => {
-                    if (i === arr.length - 1) return []
-                    const from = i === 0 ? { ...q, x, y } : q
-                    return chevrons(from as CqPlace, arr[i + 1], i === 0 ? 2 : 3).map((c, j) => <path key={`${i}-${j}`} transform={`translate(${c.x} ${c.y}) rotate(${c.ang})`} d="M-6 -8 4 0 -6 8" />)
-                  })}
-                  <g className="mk" transform={`translate(${x} ${y}) rotate(${ang}) scale(${MARK_SCALE[sizeTier(d)]})`} fill={SIDE_COLOR[side(d)]}>
-                    <path d={MARK_SHAPE[side(d)]} />
-                  </g>
-                  {players && !d.mine && <text className="cqc__mktag" x={x} y={y - 26 * MARK_SCALE[sizeTier(d)]}>{who(d)}</text>}
+                  <polyline className="todo" points={[{ x, y }, ...pts.slice(seg + 1)].map((q) => `${q.x},${q.y}`).join(' ')} />
+                  {focusCid === d.cid
+                    ? <circle className="dest" cx={pts[pts.length - 1].x} cy={pts[pts.length - 1].y} r="40" />
+                    : <path className="ticks" transform={`translate(${pts[pts.length - 1].x} ${pts[pts.length - 1].y})`} d="M-34 -22v-12h12M22 -34h12v12M34 22v12h-12M-22 34h-12v-12" />}
+                  {(() => {
+                    const r = 11 * MARK_SCALE[sizeTier(d)]
+                    return (
+                      <>
+                        <g className="tok" transform={`translate(${x} ${y})`}>
+                          <circle className="sh" r={r + 4} />
+                          <circle className="rg" r={r} />
+                          <path transform={`rotate(${ang}) scale(${r / 22})`} d="M-9 -8 11 0 -9 8 -4 0z" fill={focusCid === d.cid ? 'var(--sel)' : SIDE_COLOR[side(d)]} />
+                        </g>
+                        {(d.mine || side(d) === 'us' || focusCid === d.cid) && <text className="cqc__tketa" x={x} y={y + r + 20}>{fmtMin(minutesTo(d))}</text>}
+                        {players && !d.mine && <text className="cqc__mktag" x={x} y={y - r - 12}>{who(d)}</text>}
+                      </>
+                    )
+                  })()}
                 </g>
               ))}
               {cur && reach.size > 0 && (() => {
@@ -790,9 +781,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
               })()}
             </svg>
 
-            {onRoad.filter((r) => r.d.mine || side(r.d) === 'us').map(({ d, x, y }) => (
-              <span key={d.cid} className={`cqc__eta ${d.mine ? 'is-me' : ''}`} style={pct({ x, y })} title={`${label(d)} · arrives ${hm(d.arriveAt ?? now)}`}>{fmtMin(minutesTo(d))}</span>
-            ))}
             {onRoad.map(({ d, x, y }) => (
               <span key={d.cid} className={`cqc__mkhit ${focus === d.cid ? 'is-on' : ''}`} style={pct({ x, y })} tabIndex={0} role="button" aria-pressed={focusCid === d.cid} onClick={() => { if (d.mine) { setSelDiv(d.cid); setTab('orders'); setFocus(null) } else setFocus((f) => (f === d.cid ? null : d.cid)) }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); (e.currentTarget as HTMLElement).click() } }} aria-label={`${label(d)} on the way to ${nameOf(placeOf(d.toSector)!)}`}>
                 <span className="cqc__mktip" style={{ ['--sc' as string]: SIDE_COLOR[side(d)] }}>

@@ -914,7 +914,7 @@ html.cqc-hidebars .mnav { transform: translateY(110%); }
 .cqc__grp li { background: var(--plate); }
 
 /* the selected division's route: its own colour (not a side colour), drawn over the rest */
-.cqc { --sel: #f4f7fa; }
+.cqc { --sel: #ff5fa8; }
 .cqc__route.is-focus { stroke: var(--sel); }
 .cqc__route.is-focus .done { stroke-width: 6; stroke-opacity: 1; }
 .cqc__route.is-focus .todo { stroke-width: 6; stroke-dasharray: 1 11; }
@@ -931,3 +931,19 @@ html.cqc-hidebars .mnav { transform: translateY(110%); }
 /* calm: muted text on a dark chip, no side-coloured box */
 .cqc__pin > .cqc__tag.is-who { background: rgba(6, 9, 13, 0.82); color: var(--steel-100); box-shadow: inset 2px 0 0 var(--ring, var(--foe)); padding: 0 4px 0 6px; font-family: var(--data); font-weight: 500; font-size: calc(var(--m) * 0.27); letter-spacing: 0; text-transform: none; white-space: nowrap; }
 .cqc__mktag { fill: var(--steel-100); stroke-width: 4px; font-family: var(--data); font-weight: 500; font-size: 15px; letter-spacing: 0; opacity: 0.85; }
+
+/* movement: hairline paths + ringed tokens (the division stands off its own path) */
+.cqc__route .done { stroke-width: 2.5; stroke-opacity: 0.28; stroke-dasharray: none; }
+.cqc__route .todo { stroke-width: 2.5; stroke-opacity: 0.6; stroke-dasharray: 7 7; stroke-linecap: butt; }
+.cqc__route .ticks { fill: none; stroke-width: 3; stroke-opacity: 0.75; stroke-linecap: square; }
+.cqc__route .tok .sh { fill: #000; fill-opacity: 0.55; stroke: none; }
+.cqc__route .tok .rg { fill: #0a0e13; stroke-width: 3; }
+.cqc__route .tok path { stroke: none; }
+.cqc__tketa { fill: var(--steel-100); stroke: #05080c; stroke-width: 4px; paint-order: stroke; font-family: var(--data); font-weight: 600; font-size: 16px; text-anchor: middle; pointer-events: none; }
+.cqc__route.is-focus .done { stroke-width: 4; stroke-opacity: 0.55; }
+.cqc__route.is-focus .todo { stroke-width: 4; stroke-opacity: 1; stroke-dasharray: 10 7; }
+.cqc__route.is-focus .tok .rg { stroke: var(--sel); stroke-width: 4; }
+.cqc__route.is-focus .cqc__tketa { fill: var(--sel); }
+/* while one division is picked, the others step back (B) */
+.cqc__route.is-dim { opacity: 0.28; }
+.cqc__route.is-dim .cqc__tketa { display: none; }
