@@ -48,6 +48,14 @@ const MARK_SHAPE: Record<string, string> = {
 /** Four sizes by ATK + DEF: under 200, under 1 000, under 3 000, above. */
 const sizeTier = (d: { atk: number; def: number }) => { const s = d.atk + d.def; return s < 200 ? 0 : s < 1000 ? 1 : s < 3000 ? 2 : 3 }
 const MARK_SCALE = [1.05, 1.4, 1.8, 2.3]
+/**
+ * Place codes: one letter per sector (same order on every planet; A is always the spaceport), chosen so
+ * no two sound alike when spoken in German (ah, jott, err, uh, iks, üpsilon, tsett), and no O or I that
+ * read like 0 or 1. Each sector also has its own colour on the chart.
+ */
+const CODE_LETTER = 'AJRUXYZ'
+const HALL_COLOR = ['#EEF3F6', '#C98A5E', '#8FB8DE', '#3CCF95', '#FF6A3D', '#B48CF2', '#E58AA0']
+const codeOf = (all: CqPlace[], pl: CqPlace) => `${CODE_LETTER[pl.hall]}${pl.seat ? 0 : all.filter((x) => x.planet === pl.planet && x.hall === pl.hall && !x.seat && x.id <= pl.id).length}`
 const SIDE_COLOR: Record<string, string> = { me: '#FFC940', us: '#2FBCD8', foe: '#F0473C', solo: '#8C99A6' }
 const n0 = (v: number) => formatNumber(v, 0)
 const fmtMin = (m: number) => (m <= 0 ? 'now' : m < 60 ? `${m} m` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} m`)
@@ -187,12 +195,14 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const minutesTo = (d: Div) => (d.arriveAt ? Math.max(0, Math.round((d.arriveAt - now) / 60000)) : 0)
 
   const hallNames = PLANETS[p].sectors
-  /** Seats keep the planet's sector names; the other places are numbered within their hall. */
-  const nameOf = (pl: CqPlace) => {
+  /** Full names: seats keep the planet's sector names; the other places are numbered within their hall. */
+  const fullNameOf = (pl: CqPlace) => {
     if (pl.seat) return hallNames[pl.hall]
     const n = places.filter((x) => x.hall === pl.hall && !x.seat && x.id <= pl.id).length
     return `${hallNames[pl.hall]} ${n}`
   }
+  /** What players call a place: its sector's letter and its number in the sector (0 = the seat), e.g. U3. */
+  const nameOf = (pl: CqPlace) => codeOf(data.places, pl)
   const tokenOf = (pl: CqPlace) => TOKENS[data.hallToken[pl.hall] ?? 0]
   const pay = (pl: CqPlace) => {
     if (!pl.shares) return null
@@ -308,10 +318,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const placeAt = (pi: number, id: number) => data.places.find((x) => x.planet === pi && x.id === id)
   const nameAt = (pi: number, id: number) => {
     const pl = placeAt(pi, id)
-    if (!pl) return '?'
-    const hn = PLANETS[pi].sectors[pl.hall]
-    if (pl.seat) return hn
-    return `${hn} ${data.places.filter((x) => x.planet === pi && x.hall === pl.hall && !x.seat && x.id <= pl.id).length}`
+    return pl ? codeOf(data.places, pl) : '?'
   }
   const myDivs: PlanDiv[] = useMemo(
     () => data.divisions.filter((d) => d.owner === account).map((d) => {
@@ -599,14 +606,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   <g key={`${a.id}-${b.id}`}>
                     <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="cqc__road-under" />
                     <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={`cqc__road ${held ? `is-${held}` : ''}`} />
-                    {!held && (() => {
-                      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, ang = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
-                      return (
-                        <g transform={`translate(${mx} ${my}) rotate(${ang})`} className="cqc__pass">
-                          <path d="M5 -6 11 0 5 6M-5 -6 -11 0 -5 6" />
-                        </g>
-                      )
-                    })()}
                   </g>
                 )
               })}
@@ -668,19 +667,20 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
               const kind = KIND[pl.hall]
               const n = here(pl.id).filter((d) => d !== h).length + coming(pl.id).length
               const mineHere = [...here(pl.id), ...coming(pl.id)].some((d) => d.mine)
-              const showPlate = (names && pl.seat) || hover === pl.id || sel === pl.id || reach.has(pl.id)
+              // Names off: no plates at all, only the one under the pointer.
+              const showPlate = hover === pl.id || (names && (pl.seat || sel === pl.id || reach.has(pl.id)))
               const pr = pay(pl)
               const flip = pl.y < 150
               return (
                 <div
                   key={pl.id}
                   className={`cqc__pin is-${kind} ${pl.seat ? 'is-seat' : ''} ${h ? `held-${side(h)}` : ''} ${sel === pl.id ? 'is-sel' : ''} ${picking ? 'is-pickable' : ''} ${reach.has(pl.id) ? 'is-reach' : ''} ${flip ? 'is-below' : ''} ${pl.x > 1180 ? 'is-left' : ''} ${pl.y > 930 ? 'is-up' : ''}`}
-                  style={pct(pl)}
+                  style={{ ...pct(pl), ['--pin' as string]: HALL_COLOR[pl.hall] }}
                 >
                   <button
                     type="button"
                     className="cqc__mark"
-                    aria-label={`${nameOf(pl)}, ${SECTOR_KINDS[pl.hall].kind}${h ? `, held by ${label(h)}` : ''}`}
+                    aria-label={`${nameOf(pl)}, ${fullNameOf(pl)}, ${SECTOR_KINDS[pl.hall].kind}${h ? `, held by ${label(h)}` : ''}`}
                     aria-pressed={sel === pl.id}
                     onClick={() => pick(pl.id)}
                     onMouseEnter={() => setHover(pl.id)}
@@ -688,7 +688,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                     onFocus={() => setHover(pl.id)}
                     onBlur={() => setHover((x) => (x === pl.id ? null : x))}
                   >
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d={GLYPH[kind]} /></svg>
+                    <b className="cqc__code" aria-hidden="true">{nameOf(pl)}</b>
                     {n > 0 && <span className={`cqc__count ${mineHere ? 'is-me' : ''}`}>+{n}</span>}
                     {h?.down && <span className="cqc__zero">0</span>}
                     {h && !h.mine && <span className="cqc__tag">{h.ally || '—'}</span>}
@@ -706,7 +706,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   })()}
                   {showPlate && (
                     <span className="cqc__plate" aria-hidden="true">
-                      <b>{nameOf(pl)}</b>
+                      <b>{fullNameOf(pl)}</b>
                       <small>
                         {SECTOR_KINDS[pl.hall].kind}
                         {pr ? ` · ${formatNumber(pr.amount, pr.amount < 1 ? 3 : 2)} ${TOKEN_NAME[pr.tok]}` : ''}
@@ -725,7 +725,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
           <div className="cqc__dockin">
             <div className="cqc__tabs" role="tablist">
               <button type="button" role="tab" aria-selected={view === 'orders'} className={view === 'orders' ? 'is-on' : ''} onClick={() => setTab('orders')}>Orders</button>
-              <button type="button" role="tab" aria-selected={view === 'place'} className={view === 'place' ? 'is-on' : ''} onClick={() => setTab('place')}>{selPlace ? nameOf(selPlace) : 'Place'}</button>
+              <button type="button" role="tab" aria-selected={view === 'place'} className={view === 'place' ? 'is-on' : ''} onClick={() => setTab('place')}>{selPlace ? `${nameOf(selPlace)} · ${fullNameOf(selPlace)}` : 'Place'}</button>
             </div>
 
             {view === 'orders' && (

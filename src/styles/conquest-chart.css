@@ -154,7 +154,6 @@
 .cqc__road.is-foe { stroke: var(--foe); stroke-opacity: 0.9; stroke-dasharray: none; }
 .cqc__road.is-solo { stroke: var(--solo); stroke-opacity: 0.9; stroke-dasharray: none; }
 .cqc__road.is-lit { stroke: var(--ok); stroke-opacity: 1; stroke-width: 6; stroke-dasharray: none; }
-.cqc__pass path { fill: none; stroke: var(--chrome); stroke-opacity: 0.55; stroke-width: 3; stroke-linecap: square; paint-order: stroke; }
 .cqc__route path { fill: none; stroke-width: 5; stroke-linecap: square; }
 
 /* pins: cut-corner marks, glyph by kind, plate beside */
@@ -649,3 +648,14 @@ html.cqc-full .cqc__tl[open] .cqc__lanes { max-height: 30vh; overflow-y: auto; }
 }
 .cqc__mktip b { display: block; color: var(--sc); font-family: var(--display); font-weight: 700; font-size: 11.5px; letter-spacing: 0.06em; text-transform: uppercase; }
 .cqc__mkhit:hover .cqc__mktip, .cqc__mkhit:focus-visible .cqc__mktip { display: block; }
+
+/* place codes in the pins (sector letter + number), coloured by sector */
+.cqc__pin { --m: clamp(19px, 2.5cqw, 29px); }
+.cqc__pin.is-seat { --m: clamp(24px, 3.4cqw, 38px); }
+.cqc__code { font-family: var(--data); font-weight: 700; font-size: calc(var(--m) * 0.46); line-height: 1; letter-spacing: 0; color: var(--chrome); }
+.cqc__pin .cqc__mark { box-shadow: inset 0 0 0 2px var(--pin), inset 0 0 0 3px var(--void); }
+.cqc__pin[class*='held-'] .cqc__mark { box-shadow: inset 0 0 0 3px var(--ring), inset 0 0 0 4px var(--void); }
+.cqc__pin.is-seat:not([class*='held-']) .cqc__mark { background: var(--pin); }
+.cqc__pin.is-seat:not([class*='held-']) .cqc__code { color: #0b0f14; }
+.cqc__pin.is-sel .cqc__mark { box-shadow: inset 0 0 0 3px var(--cyan-hi), inset 0 0 0 4px var(--void); }
+.cqc__plate { border-left-color: var(--pin); }
