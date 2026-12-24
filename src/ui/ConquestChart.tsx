@@ -1,13 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { conqArrive, conqResolve, conqAttack, conqClaim, conqEnroll, conqFortify, conqMove, conqRepair, conqWithdraw } from '@/chain/actions/conq'
-import { PAYOUT_HOURS_UTC, PLANETS, SECTOR_KINDS, useConquestMe, useConquestWear, type Conquest as CqData, type CqDivision, type CqPlace } from '@/data/conquest'
+import { getRows } from '@/chain/rpc'
+import { CONTRACTS } from '@/chain/config'
+import { PAYOUT_HOURS_UTC, PLANETS, scopeOf, SECTOR_KINDS, useConquestMe, useConquestWear, type Conquest as CqData, type CqDivision, type CqPlace } from '@/data/conquest'
 import { useArmy, useGameBalance } from '@/data/game'
 import { queryClient } from '@/data/queryClient'
 import { formatNumber } from '@/lib/format'
 import { useTransaction } from '@/wallet/useTransaction'
 
-import { paintBoard, useBoardFields, VH, VW, VX, VY } from './conquestBoard'
+import { GH, GW, paintBoard, RES, useBoardFields, VH, VW, VX, VY } from './conquestBoard'
 import { OUTCOME, pathLength, route, routeLength, travelMinutes, schedule, startOf, usePlans, type Holder, type PlanDiv, type Planned, type Step, attackNeeds, attackRun } from './conquestPlan'
 
 import '../styles/conquest-board.css'
@@ -475,14 +477,22 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     if (busy || execWhy) return
     const done = due.filter((x) => x.done).map((x) => x.d.cid)
     if (sends.length) {
-      const ok = await run((a, pm) => sends.flatMap(({ d, s }) => {
-        // Arrived but not settled yet: settle it first, or the contract still sees it on the road.
-        const pre = d.state === 2 && (d.arriveAt ?? Infinity) <= Date.now() ? [conqArrive(a, pm, sid, d.cid)] : []
+      const ok = await run(async (a, pm) => {
+        // Read the divisions fresh from the chain: any still on the road there (state 2) is settled with
+        // arrive first, or the contract rejects the order (the page's copy can be a few seconds old).
+        const onRoad = new Set<number>()
+        try {
+          const rows = await getRows<{ cid: number; owner: string; state: number }>({ code: CONTRACTS.CONQUEST, scope: scopeOf(sid), table: 'cdivisions', limit: 1000 })
+          for (const r of rows) if (String(r.owner) === a && Number(r.state) === 2) onRoad.add(Number(r.cid))
+        } catch { for (const x of sends) if (x.d.state === 2) onRoad.add(x.d.cid) }
+        return sends.flatMap(({ d, s }) => {
+        const pre = onRoad.has(d.cid) || (d.state === 2 && (d.arriveAt ?? Infinity) <= Date.now()) ? [conqArrive(a, pm, sid, d.cid)] : []
         const st = s.step
         if (st.k === 'move') return [...pre, conqMove(a, pm, sid, d.cid, st.planet, st.to)]
         if (st.k === 'repair') return [...pre, conqRepair(a, pm, sid, d.cid, s.amount)]
         return [...pre, conqAttack(a, pm, sid, d.cid)]
-      }), `${sends.length} ${sends.length === 1 ? 'order' : 'orders'} sent`, 'conq-plan')
+        })
+      }, `${sends.length} ${sends.length === 1 ? 'order' : 'orders'} sent`, 'conq-plan')
       if (!ok) return
       done.push(...sends.map((x) => x.d.cid))
       refresh()
@@ -671,6 +681,16 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
 
   // ---- the board: printed lands (canvas, repainted when a land changes hands) under one svg ----
   const fields = useBoardFields(p, places)
+  /** The land under the pointer, from the owner grid; null over the sea. */
+  const landAt = (e: React.MouseEvent<SVGElement>): number | null => {
+    const svg = (e.currentTarget as SVGGraphicsElement).ownerSVGElement, m = svg?.getScreenCTM()
+    if (!fields || !m) return null
+    const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse())
+    const gx = Math.floor((pt.x - VX) / RES), gy = Math.floor((pt.y - VY) / RES)
+    if (gx < 0 || gy < 0 || gx >= GW || gy >= GH) return null
+    const k = fields.owners[gy * GW + gx]
+    return k < 0 ? null : fields.ids[k]
+  }
   const sides = useMemo(() => {
     const m = new Map<number, string>()
     for (const pl of places) { const h = holderOf(pl.id); if (h && !h.down) m.set(pl.id, side(h)) }
@@ -969,10 +989,18 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   const port = pl.hall === 0
                   return (
                     <g key={pl.id} className={`cqc__node ${hover === pl.id ? 'is-hover' : ''}`} transform={`translate(${pl.x} ${pl.y})`} aria-hidden="true">
-                      {pl.seat ? (
+                      {port ? (
+                        // the spaceport: a square pad with a rocket, not a hall's star
+                        <>
+                          <rect x="-21" y="-21" width="42" height="42" rx="7" fill={CREAM} stroke={INK} strokeWidth="3" />
+                          <rect x="-15" y="-15" width="30" height="30" rx="4" fill={sd ? SIDE_COLOR[sd] : INK} />
+                          <path d="M0 -12C4.6 -7.5 5.4 -2 4.6 4.2H-4.6C-5.4 -2 -4.6 -7.5 0 -12ZM-4.4 0 -8.6 7.6 -4.4 6.6ZM4.4 0 8.6 7.6 4.4 6.6ZM-2.6 6.4 0 11.6 2.6 6.4Z" fill={CREAM} />
+                          <circle cy="-3.4" r="1.9" fill={sd ? SIDE_COLOR[sd] : INK} />
+                        </>
+                      ) : pl.seat ? (
                         <>
                           <circle r="21" fill={CREAM} stroke={INK} strokeWidth="3" />
-                          <circle r="15" fill={sd ? SIDE_COLOR[sd] : port ? INK : '#55585e'} />
+                          <circle r="15" fill={sd ? SIDE_COLOR[sd] : '#55585e'} />
                           <path transform="scale(.62)" d="M0 -17 5 -5 18 -5 8 3 12 16 0 8 -12 16 -8 3 -18 -5 -5 -5z" fill={CREAM} />
                         </>
                       ) : <circle r="7" fill={sd ? CREAM : '#1b1d20'} stroke={sd ? INK : CREAM} strokeWidth="2.4" />}
@@ -1057,6 +1085,19 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                     </g>
                   )
                 })}
+
+                {/* the whole land is clickable: look the land up in the worker's owner grid (nodes and armies sit on top) */}
+                {fields && (
+                  <rect
+                    className="cqc__landhit"
+                    x={vb.x} y={vb.y} width={vb.w} height={vb.h}
+                    fill="transparent"
+                    onClick={(e) => { const id = landAt(e); if (id !== null) pick(id) }}
+                    onMouseMove={(e) => { const id = landAt(e); setHover((x) => (x === id ? x : id)) }}
+                    onMouseLeave={() => setHover(null)}
+                    style={{ cursor: 'pointer' }}
+                  />
+                )}
 
                 {/* hit areas on top: lands, then armies on the road */}
                 {places.map((pl) => {

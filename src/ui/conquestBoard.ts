@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 
 import type { CqPlace } from '@/data/conquest'
 
-import { GH, GW, SH, SW, VH, VW, VX, VY, type BoardOut } from './conquestBoardGrid'
+import { GH, GW, RES, SH, SW, VH, VW, VX, VY, type BoardOut } from './conquestBoardGrid'
 
 /*
  * The War Board, night edition: every land a printed territory on a dark sea, owned lands in their side's
@@ -10,7 +10,7 @@ import { GH, GW, SH, SW, VH, VW, VX, VY, type BoardOut } from './conquestBoardGr
  * per planet; painting the print is cheap and runs again only when a land changes hands.
  */
 
-export { VH, VW, VX, VY }
+export { GH, GW, RES, VH, VW, VX, VY }
 export type { BoardLines } from './conquestBoardGrid'
 
 const cache = new Map<number, BoardOut>()
