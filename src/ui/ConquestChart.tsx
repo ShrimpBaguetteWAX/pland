@@ -731,9 +731,9 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   {/* hairline path: travelled part faint, the rest dashed; the division itself is a ringed token */}
                   <polyline className="done" points={[...pts.slice(0, seg + 1), { x, y }].map((q) => `${q.x},${q.y}`).join(' ')} />
                   <polyline className="todo" points={[{ x, y }, ...pts.slice(seg + 1)].map((q) => `${q.x},${q.y}`).join(' ')} />
-                  {focusCid === d.cid
-                    ? <circle className="dest" cx={pts[pts.length - 1].x} cy={pts[pts.length - 1].y} r="40" />
-                    : <path className="ticks" transform={`translate(${pts[pts.length - 1].x} ${pts[pts.length - 1].y})`} d="M-34 -22v-12h12M22 -34h12v12M34 22v12h-12M-22 34h-12v-12" />}
+                  <g transform={`translate(${pts[pts.length - 1].x} ${pts[pts.length - 1].y})`}>
+                    <path className="ticks" d="M-34 -22v-12h12M22 -34h12v12M34 22v12h-12M-22 34h-12v-12" />
+                  </g>
                   {(() => {
                     const r = 11 * MARK_SCALE[sizeTier(d)]
                     return (

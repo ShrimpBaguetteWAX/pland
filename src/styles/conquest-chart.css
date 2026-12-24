@@ -914,7 +914,7 @@ html.cqc-hidebars .mnav { transform: translateY(110%); }
 .cqc__grp li { background: var(--plate); }
 
 /* the selected division's route: its own colour (not a side colour), drawn over the rest */
-.cqc { --sel: #ff5fa8; }
+.cqc { --sel: var(--me); }
 .cqc__route.is-focus { stroke: var(--sel); }
 .cqc__route.is-focus .done { stroke-width: 6; stroke-opacity: 1; }
 .cqc__route.is-focus .todo { stroke-width: 6; stroke-dasharray: 1 11; }
@@ -947,3 +947,10 @@ html.cqc-hidebars .mnav { transform: translateY(110%); }
 /* while one division is picked, the others step back (B) */
 .cqc__route.is-dim { opacity: 0.28; }
 .cqc__route.is-dim .cqc__tketa { display: none; }
+/* picked division: marching gold dashes toward the destination, ticks there breathe */
+@keyframes cqc-march { to { stroke-dashoffset: -34; } }
+@keyframes cqc-breathe { 50% { transform: scale(1.12); } }
+.cqc__route.is-focus .todo { stroke-width: 5; stroke-opacity: 1; stroke-dasharray: 10 7; animation: cqc-march 1s linear infinite; }
+.cqc__route.is-focus .done { stroke-width: 4; stroke-opacity: 0.5; }
+.cqc__route.is-focus .ticks { stroke: var(--sel); stroke-opacity: 1; transform-box: fill-box; transform-origin: center; animation: cqc-breathe 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .cqc__route.is-focus .todo, .cqc__route.is-focus .ticks { animation: none; } }
