@@ -7,7 +7,7 @@ import { queryClient } from '@/data/queryClient'
 import { formatNumber } from '@/lib/format'
 import { useTransaction } from '@/wallet/useTransaction'
 
-import { OUTCOME, pathLength, route, routeLength, travelMinutes, schedule, startOf, usePlans, type Holder, type PlanDiv, type Planned, type Step } from './conquestPlan'
+import { OUTCOME, pathLength, route, routeLength, travelMinutes, schedule, startOf, usePlans, type Holder, type PlanDiv, type Planned, type Step, attackNeeds } from './conquestPlan'
 
 import '../styles/conquest-chart.css'
 
@@ -389,6 +389,8 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const owed = Object.entries(me?.claimable ?? {}).filter(([, v]) => v > 0)
 
   const [plans, savePlans] = usePlans(account, sid)
+  /** Divisions with at least one planned step (for "Clear all orders"). */
+  const planned = Object.values(plans).filter((s) => s.length > 0).length
   const portOf = (pi: number) => data.places.find((x) => x.planet === pi && x.hall === 0)?.id ?? 0
   const placeAt = (pi: number, id: number) => data.places.find((x) => x.planet === pi && x.id === id)
   const nameAt = (pi: number, id: number) => {
@@ -467,9 +469,12 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const isIdle = (d: PlanDiv) => d.left > 0 && arrived(d) && d.state !== 1 && !(plans[d.cid]?.length)
   const lists = { all: rows, here: rows.filter(onSel), idle: myDivs.filter(isIdle), zero: myDivs.filter((d) => d.left <= 0) }
   const shown = lists[dfilter]
-  const cur = rows.find((d) => d.cid === selDiv) ?? shown.find((d) => startOf(d, now).planet === p) ?? rows[0] ?? null
+  /** selDiv -1: nothing picked on purpose (Deselect). */
+  const cur = selDiv === -1 ? null : rows.find((d) => d.cid === selDiv) ?? shown.find((d) => startOf(d, now).planet === p) ?? rows[0] ?? null
   /** Select one of your divisions, switching to its planet if it is elsewhere. */
   const pickDiv = (d: PlanDiv) => {
+    // clicking the selected one again deselects it
+    if (cur && cur.cid === d.cid && selDiv !== -1) { setSelDiv(-1); setFocus(null); setPicking(false); return }
     const pl = startOf(d, now).planet
     if (pl !== p) setPlanet(pl)
     setSelDiv(d.cid)
@@ -517,7 +522,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     for (const s of curPlan) { if (s.blocked || s.step.k !== 'move' || s.step.planet !== p) break; pts.push(...route(data.places, p, pts[pts.length - 1], s.step.to)) }
     return pts.map((id) => placeOf(id)).filter((x): x is CqPlace => !!x)
   })()
-  const curAt = cur && startOf(cur, now).planet === p ? placeOf(startOf(cur, now).at) : undefined
   /** While Move is on: each place one road on from where the plan ends, and what an attack there would do. */
   const reach = new Map<number, { res: string; label: string; arrive: number }>()
   if (picking && cur && endOf(cur).planet === p) {
@@ -597,6 +601,8 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   // foes' alliance tag / wallet on the map
   const [players, setPlayers] = useState(() => { try { return localStorage.getItem('pd-conq-players') !== 'off' } catch { return true } })
   const togglePlayers = () => setPlayers((v) => { try { localStorage.setItem('pd-conq-players', v ? 'off' : 'on') } catch { /* ignore */ } return !v })
+  const [armClear, setArmClear] = useState(false)
+  const deselect = () => { setSelDiv(-1); setFocus(null); setPicking(false) }
   const toggleNames = () => setNames((v) => { try { localStorage.setItem('pd-conq-names', v ? 'off' : 'on') } catch { /* ignore */ } return !v })
 
   const selPlace = placeOf(sel) ?? places[0]
@@ -684,6 +690,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                 <span className="cqc__season" title={`${season} · ${status}`}>S{String(data.season.id).padStart(2, '0')} · {notYet ? 'starts in ' : ''}{dhm(Math.max(0, notYet ? data.season.opensAt - now : data.season.endAt - now))}</span>
   <button type="button" className={`cqc__names ${names ? 'is-on' : ''}`} aria-pressed={names} onClick={toggleNames}>Names</button>
               <button type="button" className={`cqc__names ${players ? 'is-on' : ''}`} aria-pressed={players} title="Show who holds lands and who is on the way" onClick={togglePlayers}>Players</button>
+              <button type="button" className="cqc__names" disabled={!cur && focus === null} title="Deselect all divisions" onClick={deselect}>Deselect</button>
               <button type="button" className="cqc__ic" title="Spent & earned" aria-label="Spent and earned" onClick={onSpent}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM9 10h6M9 14h6M9 18h4" /></svg></button>
               <button type="button" className="cqc__ic cqc__fullbtn" aria-pressed={full} title={full ? 'Back to the site (Esc)' : 'Full screen'} aria-label={full ? 'Exit full screen' : 'Full screen'} onClick={() => setFull(!full)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={full ? "M9 4v5H4M15 4v5h5M20 15h-5v5M4 15h5v5" : "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"} /></svg></button>
             </div>
@@ -704,7 +711,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                       <b>{Number.isFinite(nextAt) ? clock(nextAt - now) : '—'}</b>
                     </span>
                     <label className="cqc__auto" title="Send due orders by themselves while this page is open"><input type="checkbox" checked={auto} disabled={spectating} onChange={(e) => setAuto(e.target.checked)} /><i />Auto</label>
-                    <button type="button" className="cqc__ic is-x" title="Cancel all plans" aria-label="Cancel all plans" disabled={!Object.keys(plans).length} onClick={() => { savePlans(() => ({})); setPicking(false) }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
                   </>
                 )}
               </div>
@@ -727,23 +733,19 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
               })}
               {/* the selected division's route last, so it draws on top of the others */}
               {[...onRoad].sort((r1, r2) => Number(r1.d.cid === focusCid) - Number(r2.d.cid === focusCid)).map(({ d, pts, seg, x, y, ang }) => (
-                <g key={d.cid} className={`cqc__route ${focusCid === d.cid ? 'is-focus' : focus !== null ? 'is-dim' : ''}`} stroke={SIDE_COLOR[side(d)]}>
+                <g key={d.cid} className={`cqc__route ${focusCid === d.cid ? 'is-focus' : focus !== null ? 'is-dim' : ''}`} stroke={SIDE_COLOR[side(d)]} style={{ ['--sel' as string]: SIDE_COLOR[side(d)] }}>
                   {/* hairline path: travelled part faint, the rest dashed; the division itself is a ringed token */}
                   <polyline className="done" points={[...pts.slice(0, seg + 1), { x, y }].map((q) => `${q.x},${q.y}`).join(' ')} />
                   <polyline className="todo" points={[{ x, y }, ...pts.slice(seg + 1)].map((q) => `${q.x},${q.y}`).join(' ')} />
-                  {focusCid === d.cid && (
-                    <g transform={`translate(${pts[pts.length - 1].x} ${pts[pts.length - 1].y})`}>
-                      <path className="ticks" d="M-34 -22v-12h12M22 -34h12v12M34 22v12h-12M-22 34h-12v-12" />
-                    </g>
-                  )}
                   {(() => {
                     const r = 11 * MARK_SCALE[sizeTier(d)]
                     return (
                       <>
                         <g className="tok" transform={`translate(${x} ${y})`}>
                           <circle className="sh" r={r + 4} />
+                          {focusCid === d.cid && <circle className="orb" r={r + 9} />}
                           <circle className="rg" r={r} />
-                          <path transform={`rotate(${ang}) scale(${r / 22})`} d="M-9 -8 11 0 -9 8 -4 0z" className="hd" style={{ fill: focusCid === d.cid ? 'var(--sel)' : SIDE_COLOR[side(d)] }} />
+                          <path transform={`rotate(${ang}) scale(${r / 11})`} d="M-8 -8 11 0 -8 8 -3 0z" className="hd" style={{ fill: focusCid === d.cid ? 'var(--sel)' : SIDE_COLOR[side(d)] }} />
                         </g>
                         {(d.mine || side(d) === 'us' || focusCid === d.cid) && <text className="cqc__tketa" x={x} y={y + r + 20} style={{ fill: focusCid === d.cid ? 'var(--sel)' : SIDE_COLOR[side(d)] }}>{fmtMin(minutesTo(d)).replace(/ (?=[hm])/g, '')}</text>}
                         {players && !d.mine && <text className="cqc__mktag" x={x} y={y - r - 12}>{who(d)}</text>}
@@ -777,14 +779,12 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   </g>
                 )
               })}
-              {curAt && (() => {
-                const R = 36, c = 14
-                return <path className="cqc__ret" transform={`translate(${curAt.x} ${curAt.y})`} d={`M${-R} ${-R + c}V${-R}H${-R + c}M${R - c} ${-R}H${R}V${-R + c}M${R} ${R - c}V${R}H${R - c}M${-R + c} ${R}H${-R}V${R - c}`} />
-              })()}
+              {/* corner brackets on the selected land */}
+              {selPlace && selPlace.planet === p && <path className="cqc__ret" transform={`translate(${selPlace.x} ${selPlace.y})`} d="M-36 -22V-36H-22M22 -36H36V-22M36 22V36H22M-22 36H-36V22" />}
             </svg>
 
             {onRoad.map(({ d, x, y }) => (
-              <span key={d.cid} className={`cqc__mkhit ${focus === d.cid ? 'is-on' : ''}`} style={pct({ x, y })} tabIndex={0} role="button" aria-pressed={focusCid === d.cid} onClick={() => { if (d.mine) { setSelDiv(d.cid); setTab('orders'); setFocus(null) } else setFocus((f) => (f === d.cid ? null : d.cid)) }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); (e.currentTarget as HTMLElement).click() } }} aria-label={`${label(d)} on the way to ${nameOf(placeOf(d.toSector)!)}`}>
+              <span key={d.cid} className={`cqc__mkhit ${focus === d.cid ? 'is-on' : ''}`} style={pct({ x, y })} tabIndex={0} role="button" aria-pressed={focusCid === d.cid} onClick={() => { if (d.mine) { if (cur?.cid === d.cid) { setSelDiv(-1); setPicking(false) } else { setSelDiv(d.cid); setTab('orders') } setFocus(null) } else setFocus((f) => (f === d.cid ? null : d.cid)) }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); (e.currentTarget as HTMLElement).click() } }} aria-label={`${label(d)} on the way to ${nameOf(placeOf(d.toSector)!)}`}>
                 <span className="cqc__mktip" style={{ ['--sc' as string]: SIDE_COLOR[side(d)] }}>
                   <b>{label(d)} → {nameOf(placeOf(d.toSector)!)}</b>
                   {n0(d.atk)} ATK · {n0(d.def)} DEF · {fmtMin(minutesTo(d))}
@@ -915,7 +915,10 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                         <span className="cqc__kk">{cur.state === 2 ? `Arrives in ${fmtMin(Math.max(0, Math.round(((cur.arriveAt ?? now) - now) / 60000)))} · ${hm(cur.arriveAt ?? now)} at` : 'Orders for'}</span>
                         <b>{nameAt(startOf(cur, now).planet, startOf(cur, now).at)}</b>
                       </div>
-                      <button type="button" className="cqc__lnk" disabled={spectating || busy || cur.state === 2} title={cur.state === 2 ? 'Not while on the way' : 'Take this division out of the season'} onClick={() => void withdraw(cur)}>Withdraw</button>
+                      <span className="cqc__phb">
+                        <button type="button" className="cqc__desel" title="Deselect all divisions" onClick={deselect}>Deselect</button>
+                        <button type="button" className="cqc__lnk" disabled={spectating || busy || cur.state === 2} title={cur.state === 2 ? 'Not while on the way' : 'Take this division out of the season'} onClick={() => void withdraw(cur)}>Withdraw</button>
+                      </span>
                     </header>
                     {leaveNote && <p className="cqc__pw"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.warn} /></svg>{leaveNote}</p>}
                     <ol className="cqc__rail">
@@ -960,14 +963,27 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                             <span><b>{curPlan.filter((s) => !s.blocked && s.step.k === 'move').length}</b> DEF</span>
                             {curPlan.some((s) => !s.blocked && s.nanites > 0) && <span><b>{formatNumber(curPlan.reduce((t, s) => t + (s.blocked ? 0 : s.nanites), 0), 2)}</b> Nanites</span>}
                             <span>{(() => { const l = curPlan[curPlan.length - 1]; return l.blocked || l.end === Infinity ? 'open end' : <>done <b>{hm(l.end)}</b></> })()}</span>
-                            <button type="button" className="cqc__lnk" onClick={() => savePlans((c) => ({ ...c, [cur.cid]: [] }))}>Clear</button>
+                            <button type="button" className="cqc__lnk" onClick={() => savePlans((c) => ({ ...c, [cur.cid]: [] }))}>Clear orders</button>
                           </>
                         ) : <span>Add a step to start</span>}
                       </div>
                     </footer>
+                    {planned > 0 && (
+                      <div className="cqc__clrall">
+                        {armClear ? (
+                          <>
+                            <span>{planned === 1 ? 'Clear the orders of 1 division?' : `Clear the orders of all ${planned} divisions?`}</span>
+                            <button type="button" className="is-yes" onClick={() => { savePlans(() => ({})); setPicking(false); setArmClear(false) }}>Yes, clear all</button>
+                            <button type="button" onClick={() => setArmClear(false)}>Keep</button>
+                          </>
+                        ) : (
+                          <button type="button" onClick={() => setArmClear(true)}>Clear all orders · {planned} division{planned === 1 ? '' : 's'}</button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ) : (
-                  <p className="cqc__empty">{account ? `No division of yours on ${PLANETS[p].name}.` : 'Connect a wallet to plan orders.'}</p>
+                  <p className="cqc__empty">{!account ? 'Connect a wallet to plan orders.' : selDiv === -1 && rows.length ? 'No division selected. Pick one in the list or on the map.' : `No division of yours on ${PLANETS[p].name}.`}</p>
                 )}
 
                 {account && open && free.length > 0 && (
@@ -1035,6 +1051,15 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                                 </small>
                               </span>
                               <span className={`cqc__int ${d.pct < 34 ? 'low' : d.pct < 67 ? 'mid' : ''}`} title="Integrity">{d.pct}%</span>
+                              {g === 'Holding' && !isFriend(d.owner) && (() => {
+                                const n = attackNeeds({ def: d.def, fort: fortOf(d.sector), left: d.left })
+                                return (
+                                  <span className="cqc__need">
+                                    <span title="ATK above their DEF; you also have to deal more integrity than you take"><small>To beat</small><b>{n0(n.beat)}</b> ATK</span>
+                                    <span title="Takes all their integrity in one attack"><small>To 0 % in one attack</small><b>{n0(n.ko)}</b> ATK</span>
+                                  </span>
+                                )
+                              })()}
                             </li>
                           ))}
                         </ul>

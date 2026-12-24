@@ -72,6 +72,18 @@ export function fight(att: { atk: number; def: number; left: number }, ho: Holde
   return { takes: (att.atk > fd && hl > al) || hl >= ho.left, hl, al, fd }
 }
 
+/**
+ * How much ATK an attacker needs against a holder (same rules as fight()):
+ * beat: ATK above the holder's fort DEF (it also has to deal more integrity than it takes);
+ * ko: deals at least the holder's integrity left in one attack, which takes the land whatever it takes back.
+ */
+export function attackNeeds(ho: { def: number; fort: number; left: number }) {
+  const fd = Math.floor(ho.def * (1 + 0.1 * ho.fort))
+  const hits = Math.max(1, Math.ceil(ho.left / 25))
+  const ko = Math.max(1, Math.min(Math.floor(fd / 2) + hits, 10 * hits))
+  return { fd, beat: Math.min(fd + 1, ko), ko }
+}
+
 /** Shortest road route between two places of one planet (place ids, start excluded). */
 export function route(places: CqPlace[], planet: number, from: number, to: number): number[] {
   // The contract sends a move along the shortest path by length (travel times on chain match it), so: Dijkstra.

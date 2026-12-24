@@ -957,3 +957,32 @@ html.cqc-hidebars .mnav { transform: translateY(110%); }
 .cqc__route .tok .hd { stroke: none; }
 /* ETA under a token (as in the "animated gold" stylesheet): side-coloured mono text with a dark outline */
 .cqc__route .cqc__tketa { stroke: #05080c; stroke-width: 4px; paint-order: stroke; font-family: 'JetBrains Mono', ui-monospace, monospace; font-weight: 700; font-size: 16px; letter-spacing: 0; text-anchor: middle; pointer-events: none; }
+
+/* Clear all orders: a labelled button at the bottom of the orders panel, asks once before it clears */
+.cqc__clrall { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px 10px; border-top: 1px solid var(--line); }
+.cqc__clrall span { flex: 1 1 100%; color: var(--steel-100); font-size: 12px; }
+.cqc__clrall button { min-height: 30px; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--foe) 55%, var(--line-hi)); background: none; color: #ff8a80; font-family: var(--display) !important; font-weight: 700; font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase; }
+.cqc__clrall button:hover { background: color-mix(in srgb, var(--foe) 12%, transparent); }
+.cqc__clrall button.is-yes { background: var(--foe); border-color: var(--foe); color: #1a0402; }
+.cqc__clrall button:not(.is-yes):only-child { width: 100%; }
+
+/* Deselect: in the plan header next to Withdraw */
+.cqc__phb { display: flex; gap: 12px; align-items: center; flex: none; }
+.cqc__desel { min-height: 28px; padding: 0 10px; border: 1px solid var(--line-hi); background: none; color: var(--steel-100); font-family: var(--display) !important; font-weight: 700; font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase; }
+.cqc__desel:hover { color: var(--chrome); border-color: var(--steel-300); }
+
+/* holder row: ATK you need to beat it / to take it to 0 % in one attack */
+
+.cqc__need { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+.cqc__need > span { display: grid; gap: 1px; padding: 6px 8px; background: var(--hull); box-shadow: inset 2px 0 0 var(--line-hi); color: var(--steel-300); font-family: var(--data); font-size: 11px; }
+.cqc__need > span:last-child { box-shadow: inset 2px 0 0 var(--ok); }
+.cqc__need small { color: var(--steel-300); font-family: var(--display); font-weight: 600; font-size: 9.5px; letter-spacing: 0.14em; text-transform: uppercase; }
+.cqc__need b { color: var(--chrome); font-size: 15px; }
+.cqc__need > span { display: block; }
+.cqc__need small { display: block; margin-bottom: 2px; }
+.cqc__need b { margin-right: 4px; }
+
+/* picked division: path stays in its side colour (--sel set per route), an orange ring orbits the token */
+@keyframes cqc-orbit { to { transform: rotate(360deg); } }
+.cqc__route .tok .orb { fill: none; stroke: #ff8a1f; stroke-width: 3; stroke-dasharray: 6 6; animation: cqc-orbit 6s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .cqc__route .tok .orb { animation: none; } }
