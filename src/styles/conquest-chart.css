@@ -109,12 +109,6 @@
   .cqc__pay { grid-template-columns: minmax(0, 1fr) auto; }
   .cqc__ticks { grid-column: 1 / -1; grid-row: 2; }
 }
-.cqc__ctrl { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
-.cqc__ctrl div { display: grid; gap: 2px; padding: 10px 14px; border: 1px solid var(--line); border-left: 4px solid var(--c); background: var(--plate); clip-path: var(--cut); }
-.cqc__ctrl b { color: var(--c); font-family: var(--display); font-weight: 700; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; }
-.cqc__ctrl span { font-family: var(--data); font-weight: 700; font-size: 22px; }
-.cqc__ctrl span small { font-size: 12px; font-weight: 500; color: var(--steel-100); }
-.cqc__ctrl > div > small { color: var(--steel-300); font-size: 12px; }
 .cqc__body { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
 .cqc__scroll { min-width: 0; overflow-x: auto; }
 .cqc__chart {
@@ -702,3 +696,16 @@ html.cqc-full .cqc__tl[open] .cqc__lanes { max-height: 30vh; overflow-y: auto; }
   .cqc__plh, .cqc__plr { grid-template-columns: 1fr repeat(6, 26px); }
   .cqc__plh.is-g { grid-template-columns: 1fr 86px 86px; }
 }
+
+/* control strip, top-right of the map: share of the lands per side, solid = linked, faint = cut off */
+.cqc__strip { position: absolute; z-index: 5; right: 98px; top: 10px; width: min(300px, 36%); padding: 7px 10px 6px; background: color-mix(in srgb, var(--void) 88%, transparent); }
+.cqc__sbar { display: flex; height: 8px; background: var(--line); }
+.cqc__sbar i { display: block; height: 100%; background: color-mix(in srgb, var(--c) 38%, var(--void)); box-shadow: inset -1px 0 var(--void); }
+.cqc__sbar u { display: block; height: 100%; background: var(--c); }
+.cqc__skeys { display: flex; flex-wrap: wrap; gap: 3px 10px; margin-top: 5px; color: var(--steel-100); font-family: var(--display); font-weight: 600; font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; }
+.cqc__skeys span { display: flex; gap: 4px; align-items: center; cursor: default; }
+.cqc__skeys i { width: 7px; height: 7px; background: var(--c); }
+.cqc__skeys b { font-family: var(--data); font-weight: 700; font-size: 11.5px; color: var(--chrome); }
+.cqc__skeys em { font-style: normal; font-family: var(--data); font-weight: 700; font-size: 10.5px; color: var(--c); }
+.cqc__skeys .is-free { color: var(--steel-300); }
+@media (max-width: 560px) { .cqc__strip { width: auto; left: 10px; top: 82px; } }

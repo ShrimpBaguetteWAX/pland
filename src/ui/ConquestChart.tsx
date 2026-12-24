@@ -305,7 +305,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     return { lands, divs: divsN, total: data.places.filter((x) => x.planet === i).length || 40 }
   })
   const pickPlanet = (i: number) => { setPlanet(i); setSel(data.places.find((x) => x.planet === i && x.hall === 0)?.id ?? 0); setPicking(false); setPmOpen(false) }
-  const ctrlName = { me: 'You', us: myAlly ? `${myAlly} · your alliance` : 'Your alliance', foe: 'Other alliances', solo: 'No alliance' }
   const kshort = (v: number) => (v >= 10000 ? `${Math.round(v / 1000)}k` : v >= 1000 ? `${(v / 1000).toFixed(1).replace('.0', '')}k` : String(v))
 
   // ---- orders: plans per division, sent when due ----
@@ -561,21 +560,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
       </header>
 
 
-      {anyHeld && (
-        <div className="cqc__ctrl" aria-label={`Control of ${PLANETS[p].name}`}>
-          {control.filter((c) => c.held.length || c.sd === 'me').map((c) => (
-            <div key={c.sd} style={{ ['--c' as string]: SIDE_COLOR[c.sd] }}>
-              <b>{ctrlName[c.sd]}{c.tags.length ? ` (${c.tags.join(', ')})` : ''}</b>
-              <span>{c.held.length} <small>{c.held.length === 1 ? 'place' : 'places'} · {c.on.length} linked</small></span>
-              <small>
-                {c.seats.length ? `Seats: ${c.seats.join(', ')}` : 'No seat'}
-                {c.held.length ? (c.pays.length ? ` · pays ${c.pays.map(([k, v]) => `${formatNumber(v, 3)} ${TOKEN_NAME[k]}`).join(' + ')}` : ' · cut off, pays nothing') : ''}
-              </small>
-            </div>
-          ))}
-        </div>
-      )}
-
       <div className="cqc__stage">
         {account && myDivs.length > 0 && (
           <div className="cqc__exec">
@@ -632,6 +616,26 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
               </div>
             )}
             </div>
+            {anyHeld && (
+              <div className="cqc__strip" aria-label={`Who holds ${PLANETS[p].name}`}>
+                <div className="cqc__sbar">
+                  {control.filter((c) => c.held.length).map((c) => (
+                    <i key={c.sd} style={{ ['--c' as string]: SIDE_COLOR[c.sd], width: `${(c.held.length / places.length) * 100}%` }}>
+                      <u style={{ width: `${(c.on.length / c.held.length) * 100}%` }} />
+                    </i>
+                  ))}
+                </div>
+                <div className="cqc__skeys">
+                  {control.filter((c) => c.held.length).map((c) => (
+                    <span key={c.sd} style={{ ['--c' as string]: SIDE_COLOR[c.sd] }} title={`${c.held.length} lands · ${c.on.length} linked · ${c.pays.length ? `pays ${c.pays.map(([k, v]) => `${formatNumber(v, 3)} ${TOKEN_NAME[k]}`).join(' + ')}` : 'cut off, pays nothing'}`}>
+                      <i />{c.sd === 'me' ? 'You' : c.sd === 'us' ? myAlly || 'Alliance' : c.sd === 'foe' ? c.tags.join(', ') : 'No alliance'} <b>{c.held.length}</b>
+                      {c.seats.length > 0 && <em>{c.seats.join(',')}</em>}
+                    </span>
+                  ))}
+                  <span className="is-free">{places.length - control.reduce((a, c) => a + c.held.length, 0)} free</span>
+                </div>
+              </div>
+            )}
             <svg className="cqc__over" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
               {(['me', 'us', 'foe', 'solo'] as Side[]).map((sd) => (
                 <g key={sd} fill={SIDE_COLOR[sd]} opacity="0.2">
