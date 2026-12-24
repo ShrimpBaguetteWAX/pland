@@ -25,7 +25,7 @@
   --me: #ffc940;
   --us: #2fbcd8;
   --foe: #f0473c;
-  --solo: #8c99a6;
+  --solo: var(--foe);
   --k-port: var(--cyan);
   --k-outpost: var(--chrome);
   --k-cross: var(--accent, var(--cyan));
@@ -912,3 +912,22 @@ html.cqc-hidebars .mnav { transform: translateY(110%); }
 .cqc__sum { background: var(--plate); border-top-color: var(--line); }
 .cqc__lnk { color: var(--foe); font-weight: 700; letter-spacing: 0.16em; }
 .cqc__grp li { background: var(--plate); }
+
+/* the selected division's route: its own colour (not a side colour), drawn over the rest */
+.cqc { --sel: #f4f7fa; }
+.cqc__route.is-focus { stroke: var(--sel); }
+.cqc__route.is-focus .done { stroke-width: 6; stroke-opacity: 1; }
+.cqc__route.is-focus .todo { stroke-width: 6; stroke-dasharray: 1 11; }
+.cqc__route.is-focus > path { stroke: var(--sel); stroke-width: 4; }
+.cqc__route.is-focus .dest { stroke: var(--sel); stroke-width: 4; }
+.cqc__route.is-focus .mk path { stroke: var(--sel); stroke-width: 2.5; }
+.cqc__mkhit.is-on, .cqc__mkhit.is-sel { z-index: 7; }
+
+/* who: alliance tag, or the account name when they have no alliance */
+.cqc__pin > .cqc__tag.is-name { text-transform: none; letter-spacing: 0.02em; font-family: var(--data); font-weight: 600; white-space: nowrap; }
+.cqc__mktag { fill: var(--chrome); stroke: #05080c; stroke-width: 5px; paint-order: stroke; font-family: var(--display); font-weight: 700; font-size: 20px; letter-spacing: 0.06em; text-anchor: middle; pointer-events: none; }
+.cqc__mktag.is-name { font-family: var(--data); font-weight: 600; font-size: 17px; letter-spacing: 0; }
+.cqc__route.is-focus .cqc__mktag { fill: var(--sel); }
+/* calm: muted text on a dark chip, no side-coloured box */
+.cqc__pin > .cqc__tag.is-who { background: rgba(6, 9, 13, 0.82); color: var(--steel-100); box-shadow: inset 2px 0 0 var(--ring, var(--foe)); padding: 0 4px 0 6px; font-family: var(--data); font-weight: 500; font-size: calc(var(--m) * 0.27); letter-spacing: 0; text-transform: none; white-space: nowrap; }
+.cqc__mktag { fill: var(--steel-100); stroke-width: 4px; font-family: var(--data); font-weight: 500; font-size: 15px; letter-spacing: 0; opacity: 0.85; }

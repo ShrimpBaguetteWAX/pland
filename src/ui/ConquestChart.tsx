@@ -57,7 +57,7 @@ const CODE_LETTER = 'AJRUXYZ'
 const HALL_COLOR = ['#EEF3F6', '#C98A5E', '#8FB8DE', '#3CCF95', '#FF6A3D', '#B48CF2', '#E58AA0']
 const codeOf = (all: CqPlace[], pl: CqPlace) => `${CODE_LETTER[pl.hall]}${pl.seat ? 0 : all.filter((x) => x.planet === pl.planet && x.hall === pl.hall && !x.seat && x.id <= pl.id).length}`
 const SIDE3 = ['me', 'us', 'foe'] as const
-const SIDE_COLOR: Record<string, string> = { me: '#FFC940', us: '#2FBCD8', foe: '#F0473C', solo: '#8C99A6' }
+const SIDE_COLOR: Record<string, string> = { me: '#FFC940', us: '#2FBCD8', foe: '#F0473C', solo: '#F0473C' }
 const n0 = (v: number) => formatNumber(v, 0)
 const fmtMin = (m: number) => (m <= 0 ? 'now' : m < 60 ? `${m} m` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} m`)
 
@@ -255,6 +255,8 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const friend = (d: Div) => d.mine || (!!myAlly && d.ally === myAlly)
   const side = (d: Div): Side => (d.mine ? 'me' : friend(d) ? 'us' : d.ally ? 'foe' : 'solo')
   const label = (d: Div) => (d.mine ? 'You' : d.ally || d.owner)
+  /** Who a foe is, on the map: "[TAG] account", or just the account without an alliance. */
+  const who = (d: Div) => (d.ally ? `[${d.ally}] ${d.owner}` : d.owner)
   const here = (id: number) => divs.filter((d) => !d.moving && d.planet === p && d.sector === id)
   const coming = (id: number) => divs.filter((d) => d.moving && d.toPlanet === p && d.toSector === id)
   const minutesTo = (d: Div) => (d.arriveAt ? Math.max(0, Math.round((d.arriveAt - now) / 60000)) : 0)
@@ -598,6 +600,9 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   })()
   // Seat names on the chart: shown by default, can be hidden (kept in this browser).
   const [names, setNames] = useState(() => { try { return localStorage.getItem('pd-conq-names') !== 'off' } catch { return true } })
+  // foes' alliance tag / wallet on the map
+  const [players, setPlayers] = useState(() => { try { return localStorage.getItem('pd-conq-players') !== 'off' } catch { return true } })
+  const togglePlayers = () => setPlayers((v) => { try { localStorage.setItem('pd-conq-players', v ? 'off' : 'on') } catch { /* ignore */ } return !v })
   const toggleNames = () => setNames((v) => { try { localStorage.setItem('pd-conq-names', v ? 'off' : 'on') } catch { /* ignore */ } return !v })
   const chevrons = (a: CqPlace, b: CqPlace, n: number) => {
     const ang = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
@@ -691,6 +696,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
               )}
                 <span className="cqc__season" title={`${season} · ${status}`}>S{String(data.season.id).padStart(2, '0')} · {notYet ? 'starts in ' : ''}{dhm(Math.max(0, notYet ? data.season.opensAt - now : data.season.endAt - now))}</span>
   <button type="button" className={`cqc__names ${names ? 'is-on' : ''}`} aria-pressed={names} onClick={toggleNames}>Names</button>
+              <button type="button" className={`cqc__names ${players ? 'is-on' : ''}`} aria-pressed={players} title="Show who holds lands and who is on the way" onClick={togglePlayers}>Players</button>
               <button type="button" className="cqc__ic" title="Spent & earned" aria-label="Spent and earned" onClick={onSpent}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM9 10h6M9 14h6M9 18h4" /></svg></button>
               <button type="button" className="cqc__ic cqc__fullbtn" aria-pressed={full} title={full ? 'Back to the site (Esc)' : 'Full screen'} aria-label={full ? 'Exit full screen' : 'Full screen'} onClick={() => setFull(!full)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={full ? "M9 4v5H4M15 4v5h5M20 15h-5v5M4 15h5v5" : "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"} /></svg></button>
             </div>
@@ -732,7 +738,8 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   </g>
                 )
               })}
-              {onRoad.map(({ d, pts, seg, x, y, ang }) => (
+              {/* the selected division's route last, so it draws on top of the others */}
+              {[...onRoad].sort((r1, r2) => Number(r1.d.cid === focusCid) - Number(r2.d.cid === focusCid)).map(({ d, pts, seg, x, y, ang }) => (
                 <g key={d.cid} className={`cqc__route ${focusCid === d.cid ? 'is-focus' : focus !== null ? 'is-dim' : ''}`} stroke={SIDE_COLOR[side(d)]}>
                   {focusCid === d.cid && (
                     <>
@@ -749,6 +756,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   <g className="mk" transform={`translate(${x} ${y}) rotate(${ang}) scale(${MARK_SCALE[sizeTier(d)]})`} fill={SIDE_COLOR[side(d)]}>
                     <path d={MARK_SHAPE[side(d)]} />
                   </g>
+                  {players && !d.mine && <text className="cqc__mktag" x={x} y={y - 26 * MARK_SCALE[sizeTier(d)]}>{who(d)}</text>}
                 </g>
               ))}
               {cur && reach.size > 0 && (() => {
@@ -828,7 +836,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                     </span>
                   )}
                   {h?.down && <span className="cqc__zero">0</span>}
-                  {h && !h.mine && <span className="cqc__tag">{h.ally || '—'}</span>}
+                  {players && h && !h.mine && <span className="cqc__tag is-who">{who(h)}</span>}
                   {reach.has(pl.id) && <span className={`cqc__mv c-${reach.get(pl.id)!.res}`} style={{ ['--d' as string]: `${reachIds.indexOf(pl.id) * 70}ms` }}>{reach.get(pl.id)!.label}</span>}
                   {h && !reach.has(pl.id) && (() => {
                     const fd = Math.floor(h.def * (1 + 0.1 * fortOf(pl.id)))
