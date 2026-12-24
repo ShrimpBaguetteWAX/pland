@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { conqArrive, conqAttack, conqClaim, conqEnroll, conqFortify, conqMove, conqRepair, conqWithdraw } from '@/chain/actions/conq'
 import { PAYOUT_HOURS_UTC, PLANETS, SECTOR_KINDS, useConquestMe, useConquestWear, type Conquest as CqData, type CqDivision, type CqPlace } from '@/data/conquest'
@@ -7,56 +7,46 @@ import { queryClient } from '@/data/queryClient'
 import { formatNumber } from '@/lib/format'
 import { useTransaction } from '@/wallet/useTransaction'
 
+import { paintBoard, useBoardFields, VH, VW, VX, VY } from './conquestBoard'
 import { OUTCOME, pathLength, route, routeLength, travelMinutes, schedule, startOf, usePlans, type Holder, type PlanDiv, type Planned, type Step, attackNeeds, attackRun } from './conquestPlan'
 
-import '../styles/conquest-chart.css'
+import '../styles/conquest-board.css'
 
 /*
- * The 40-place boards (season 3 on), drawn the way Planetary Defense draws its own Conquest map: one
- * planet as a relief chart, roads dashed until one side holds both ends, a cut-corner pin per place
- * with its kind's glyph, an angular plate naming each hall's seat, the ground each side holds shaded
- * under its places, and the divisions on the way as chevrons along their road. Pins and plates sit
- * in percent of the chart (like theirs), so the lettering stays readable at any width.
+ * The 40-place boards (season 3 on) as a War Board in a black lacquered box: every land a printed
+ * territory on a dark sea, owned lands in their side's colour; armies as plastic pieces (cubes for
+ * friends, pyramids for foes) stacked by size, with a strength flag; a cream plate naming each hall's
+ * seat. The dock is the box's tray: pewter tools, the division list with what each one does against the
+ * picked land, the orders of the picked division and the picked land's card with the ATK ladder.
  *
  * The planet's 40 places come from conq.pdef `places`: seven halls (the old seven sectors), one seat
  * each. Tap a place to see who is there; pick your own divisions in the panel and order them: move
  * along a road (or jump between spaceports), take the place, or repair at the spaceport.
  */
 
-const W = 1530
-const H = 1040
 const TOKENS = ['TLM', 'NANITE', 'WAX'] as const
 const TOKEN_NAME: Record<string, string> = { TLM: 'TLM', NANITE: 'Nanites', WAX: 'WAX' }
-const KIND = ['port', 'outpost', 'outpost', 'cross', 'mine', 'mine', 'capital'] as const
-const ACCENT = ['#E58AA0', '#C4835C', '#8CCB45', '#3CCF95', '#FF4D1F', '#E9CF4F']
-/** Terrain per planet: the dark ground and the colour the relief is lit in. */
-const GROUND: [string, string][] = [
-  ['#1d1318', '#b9808d'],
-  ['#1f1610', '#b8845f'],
-  ['#131c11', '#86a55d'],
-  ['#0c1b18', '#4fa58a'],
-  ['#22100a', '#c85f2c'],
-  ['#1d1b0e', '#bba65e']
-]
 /** Four sizes by ATK + DEF: under 200, under 1 000, under 3 000, above. */
 const sizeTier = (d: { atk: number; def: number }) => { const s = d.atk + d.def; return s < 200 ? 0 : s < 1000 ? 1 : s < 3000 ? 2 : 3 }
-/** Divisions on the way: a ringed token (side colour) with a heading arrow, drawn bigger the stronger they are. */
-const MARK_SCALE = [1.05, 1.4, 1.8, 2.3]
 const SIZE_NAME = ['Small', 'Medium', 'Large', 'Huge']
 /**
  * Place codes: one letter per sector (same order on every planet; A is always the spaceport), chosen so
  * no two sound alike when spoken in German (ah, jott, err, uh, iks, üpsilon, tsett), and no O or I that
- * read like 0 or 1. Each sector also has its own colour on the chart.
+ * read like 0 or 1.
  */
 const CODE_LETTER = 'AJRUXYZ'
-const HALL_COLOR = ['#EEF3F6', '#C98A5E', '#8FB8DE', '#3CCF95', '#FF6A3D', '#B48CF2', '#E58AA0']
 const codeOf = (all: CqPlace[], pl: CqPlace) => `${CODE_LETTER[pl.hall]}${pl.seat ? 0 : all.filter((x) => x.planet === pl.planet && x.hall === pl.hall && !x.seat && x.id <= pl.id).length}`
 const SIDE3 = ['me', 'us', 'foe'] as const
-/** Orbit ring on a picked division: orange for yours, a darker shade of the side colour for others. */
-const ORBIT_COLOR: Record<string, string> = { me: '#FF8A1F', us: '#1A7F9C', foe: '#A8231B', solo: '#A8231B' }
-const SIDE_COLOR: Record<string, string> = { me: '#FFC940', us: '#2FBCD8', foe: '#F0473C', solo: '#F0473C' }
+const SIDE_COLOR: Record<string, string> = { me: '#E8B53A', us: '#3E92D0', foe: '#D2442F', solo: '#D2442F' }
+const INK = '#0d0a08'
+const CREAM = '#EADFC6'
 const n0 = (v: number) => formatNumber(v, 0)
 const fmtMin = (m: number) => (m <= 0 ? 'now' : m < 60 ? `${m} m` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} m`)
+const fmtShort = (m: number) => fmtMin(m).replace(/ (?=[hm])/g, '')
+/** Seat plates on Magor, placed by hand so none sits on a land, a chip or a road; other planets go above or below. */
+const PLATE_AT: Record<number, [number, number, 'middle' | 'start']> = { 0: [0, -62, 'middle'], 1: [0, -58, 'middle'], 2: [46, 18, 'start'], 3: [44, 104, 'middle'], 4: [0, 102, 'middle'], 5: [0, 74, 'middle'], 6: [0, -62, 'middle'] }
+/** What the frame always shows of the world: every land with room for its labels. */
+const VIEW = { x: -20, y: -130, w: 1570, h: 1300 }
 
 type Side = 'me' | 'us' | 'foe' | 'solo'
 interface Div extends CqDivision {
@@ -69,25 +59,94 @@ interface Div extends CqDivision {
   moving: boolean
 }
 
-/** The kind glyphs, on a 24 grid (outlined, like the icon sprite of the game). */
-const GLYPH: Record<(typeof KIND)[number], string> = {
-  port: 'M12 2.5c3 2.2 4.6 5.8 4.6 9.6l-1.8 3.6H9.2l-1.8-3.6c0-3.8 1.6-7.4 4.6-9.6zM9.2 15.7 7.4 20l2.8-1.1M14.8 15.7 16.6 20l-2.8-1.1M12 8.6v2.2',
-  outpost: 'M12 12.5V21M8.5 21h7M8.6 9a4.8 4.8 0 0 1 6.8 0M5.8 6.2a8.8 8.8 0 0 1 12.4 0M12 12.5a.6.6 0 1 0 0-.01',
-  cross: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 2v5M12 17v5M2 12h5M17 12h5',
-  mine: 'M6.5 4h11l4 5.5L12 21 2.5 9.5zM2.5 9.5h19M9.5 4l2.5 5.5L14.5 4M12 21 9 9.5M12 21l3-11.5',
-  capital: 'M3.5 8l4.2 4.2L12 5l4.3 7.2L20.5 8l-1.8 11H5.3z'
+/** Two-tone order glyphs on a 24 grid: a soft fill under the outline. */
+const TOOL: Record<'move' | 'port' | 'repair' | 'back' | 'attack' | 'wait', string> = {
+  move: 'M3 9h10V5l8 7-8 7v-4H3z',
+  port: 'M12 2c3 2.5 4.5 6 4.5 10.5L14.5 16h-5l-2-3.5C7.5 8 9 4.5 12 2zM9.5 16 7 20l3.5-1.5M14.5 16 17 20l-3.5-1.5M12 8.5v2',
+  repair: 'M15.5 3a4.5 4.5 0 0 0-4.2 6.2L3.5 17l3.5 3.5 7.8-7.8A4.5 4.5 0 0 0 21 8.5l-3 3-3-3 3-3a4.5 4.5 0 0 0-2.5-2.5z',
+  back: 'M9 4 3 9.5 9 15v-3.5h5a3.5 3.5 0 0 1 0 7h-3V22h3a7 7 0 0 0 0-14H9z',
+  attack: 'M14.5 6.5 19 2h3v3l-4.5 4.5M17.5 9.5 7 20M3 17l4 4M9.5 6.5 5 2H2v3l4.5 4.5M6.5 9.5 17 20M21 17l-4 4',
+  wait: 'M5 3h14M5 21h14M7 3c0 5 3 6.5 5 9-2 2.5-5 4-5 9M17 3c0 5-3 6.5-5 9 2 2.5 5 4 5 9'
 }
-/** Order icons for the planner. */
+const TOOL_FILL: Record<keyof typeof TOOL, string> = {
+  move: 'M3 9h10V5l8 7-8 7v-4H3z',
+  port: 'M12 2c3 2.5 4.5 6 4.5 10.5L14.5 16h-5l-2-3.5C7.5 8 9 4.5 12 2z',
+  repair: 'M15.5 3a4.5 4.5 0 0 0-4.2 6.2L3.5 17l3.5 3.5 7.8-7.8A4.5 4.5 0 0 0 21 8.5l-3 3-3-3 3-3a4.5 4.5 0 0 0-2.5-2.5z',
+  back: 'M9 4 3 9.5 9 15v-3.5h5a3.5 3.5 0 0 1 0 7h-3V22h3a7 7 0 0 0 0-14H9z',
+  attack: 'M14.5 6.5 19 2h3v3l-4.5 4.5zM9.5 6.5 5 2H2v3l4.5 4.5z',
+  wait: 'M7 4h10c0 4-3 6-5 8-2-2-5-4-5-8z'
+}
+/** Small icons. */
 const ICON = {
+  repair: TOOL.repair,
+  attack: TOOL.attack,
+  wait: TOOL.wait,
   move: 'M5 12h13M13 6l6 6-6 6',
-  repair: 'M15 4.5a4.5 4.5 0 0 0-5.6 5.6L3.5 16l4.5 4.5 5.9-5.9A4.5 4.5 0 0 0 19.5 9l-2.7 2.7-2.6-.9-.9-2.6z',
-  back: 'M10 5 4 11l6 6M4 11h10a6 6 0 0 1 0 12',
-  attack: 'M4 4l10 10M20 4 10 14M6 16l2 2M18 16l-2 2M4.5 19.5l3-3M19.5 19.5l-3-3',
-  wait: 'M7 3h10M7 21h10M8 3c0 5 8 5 8 9s-8 4-8 9M16 3c0 5-8 5-8 9s8 4 8 9',
-  shield: 'M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6z',
+  back: TOOL.back,
+  shield: 'M12 2 4 5v6c0 5.5 3.4 9.4 8 11 4.6-1.6 8-5.5 8-11V5z',
   warn: 'M12 3 2 20h20zM12 10v4M12 17v.5',
   x: 'M6 6l12 12M18 6 6 18'
 }
+
+/** A plastic army cube in 3/4 view (top face lit, sides shaded), centred on its top face. */
+function Cube({ c, s }: { c: string; s: number }) {
+  const w = s, h = s * 0.5, d = s * 0.62
+  return (
+    <>
+      <path d={`M0 ${-h} ${w} 0 0 ${h} ${-w} 0z`} fill={c} />
+      <path d={`M0 ${-h} ${w} 0 0 ${h} ${-w} 0z`} fill="rgba(255,255,255,.32)" />
+      <path d={`M${-w} 0 0 ${h} 0 ${h + d} ${-w} ${d}z`} fill={c} />
+      <path d={`M${-w} 0 0 ${h} 0 ${h + d} ${-w} ${d}z`} fill="rgba(0,0,0,.12)" />
+      <path d={`M${w} 0 0 ${h} 0 ${h + d} ${w} ${d}z`} fill={c} />
+      <path d={`M${w} 0 0 ${h} 0 ${h + d} ${w} ${d}z`} fill="rgba(0,0,0,.34)" />
+      <path d={`M0 ${-h} ${w} 0 ${w} ${d} 0 ${h + d} ${-w} ${d} ${-w} 0z`} fill="none" stroke={INK} strokeWidth="1.4" strokeLinejoin="round" />
+      <path d={`M${-w} 0 0 ${h} ${w} 0M0 ${h}v${d}`} fill="none" stroke="rgba(13,10,8,.6)" strokeWidth="1" />
+    </>
+  )
+}
+/** A foe's piece: a pyramid. */
+function Pyr({ c, s }: { c: string; s: number }) {
+  const w = s, h = s * 0.5, t = s * 1.15
+  return (
+    <>
+      <path d={`M${-w} 0 0 ${h} 0 ${-t}z`} fill={c} />
+      <path d={`M${-w} 0 0 ${h} 0 ${-t}z`} fill="rgba(255,255,255,.12)" />
+      <path d={`M${w} 0 0 ${h} 0 ${-t}z`} fill={c} />
+      <path d={`M${w} 0 0 ${h} 0 ${-t}z`} fill="rgba(0,0,0,.32)" />
+      <path d={`M${-w} 0 0 ${h} ${w} 0 0 ${-t}z`} fill="none" stroke={INK} strokeWidth="1.4" strokeLinejoin="round" />
+      <path d={`M0 ${h}V${-t}`} stroke="rgba(13,10,8,.6)" />
+    </>
+  )
+}
+/** An army on the road: one piece per size step (cubes stacked, pyramids side by side) and a strength flag. */
+function Army({ side, tier, atk }: { side: Side; tier: number; atk: number }) {
+  const c = SIDE_COLOR[side], n = tier + 1, foe = side === 'foe' || side === 'solo', s = 15, step = foe ? 0 : s * 0.62
+  const top = foe ? -s * 1.1 : -(n - 1) * step - s * 0.5
+  const v = n0(atk), w = v.length * 10 + 14
+  return (
+    <>
+      <ellipse rx={s + 8} ry={s * 0.55} cy={s * 0.9} fill="#000" opacity=".5" />
+      {Array.from({ length: n }, (_, i) => foe
+        ? <g key={i} transform={`translate(${(i - (n - 1) / 2) * s * 1.25} ${s * 0.2})`}><Pyr c={c} s={s * 0.8} /></g>
+        : <g key={i} transform={`translate(0 ${-i * step})`}><Cube c={c} s={s} /></g>)}
+      <path d={`M0 ${top}V${top - 30}`} stroke={INK} strokeWidth="2.2" />
+      <path d={`M0 ${top - 30}h${w}v21H0z`} fill={c} stroke={INK} strokeWidth="1.5" />
+      <text className="cnt" x={w / 2} y={top - 19.5} style={side === 'me' ? undefined : { fill: '#F6EEDC' }}>{v}</text>
+    </>
+  )
+}
+const Crosshair = ({ c }: { c: string }) => (
+  <>
+    <circle r="16" fill={CREAM} stroke={INK} strokeWidth="2.4" />
+    <circle r="9.5" fill="none" stroke={c} strokeWidth="3.4" />
+    <path d="M0 -15v8M0 7v8M-15 0h8M7 0h8" stroke={c} strokeWidth="3.4" />
+    <circle r="2.6" fill={c} />
+  </>
+)
+const Aim = ({ k }: { k: string }) => (
+  <svg viewBox="0 0 24 24" className={`cqc__aim a-${k}`} aria-hidden="true"><circle cx="12" cy="12" r="6.5" /><path d="M12 2v5M12 17v5M2 12h5M17 12h5" /></svg>
+)
+const Tally = ({ t }: { t: number }) => <span className="cqc__tly" aria-hidden="true">{Array.from({ length: t + 1 }, (_, i) => <i key={i} />)}</span>
 
 function useNow(ms: number) {
   const [now, setNow] = useState(Date.now())
@@ -97,56 +156,6 @@ function useNow(ms: number) {
   }, [ms])
   return now
 }
-
-/** The relief: drawn once per planet in its own layer, so ticking clocks never repaint it. */
-/** Topographic contour rings for a planet's ground: a few hills, each a stack of wobbly rings (fixed per planet). */
-function contours(planet: number): string[] {
-  let seed = planet * 977 + 11
-  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-  const out: string[] = []
-  for (let k = 0; k < 9; k++) {
-    const cx = rnd() * W, cy = rnd() * H, ph = rnd() * 6
-    for (let r = 60; r < 420; r += 46) {
-      const pts: string[] = []
-      for (let a = 0; a <= 40; a++) {
-        const th = (a / 40) * Math.PI * 2
-        const rr = r * (1 + 0.18 * Math.sin(th * 3 + ph) + 0.08 * Math.cos(th * 5 + ph * 2))
-        pts.push(`${(cx + Math.cos(th) * rr).toFixed(0)},${(cy + Math.sin(th) * rr * 0.72).toFixed(0)}`)
-      }
-      out.push(pts.join(' '))
-    }
-  }
-  return out
-}
-
-const Terrain = memo(function Terrain({ planet }: { planet: number }) {
-  const [base, lit] = GROUND[planet]
-  const id = `cqt-${planet}`
-  return (
-    <svg className="cqc__terrain" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
-      <defs>
-        <linearGradient id={`${id}-ground`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor={base} />
-          <stop offset="1" stopColor="#05080C" stopOpacity="0.9" />
-        </linearGradient>
-        <radialGradient id={`${id}-vig`} cx="50%" cy="50%" r="70%">
-          <stop offset="55%" stopColor="#05080C" stopOpacity="0" />
-          <stop offset="100%" stopColor="#05080C" stopOpacity="0.85" />
-        </radialGradient>
-        <pattern id={`${id}-grid`} width="85" height="85" patternUnits="userSpaceOnUse">
-          <path d="M85 0H0V85" fill="none" stroke="#EEF3F6" strokeOpacity="0.05" strokeWidth="1.5" />
-        </pattern>
-      </defs>
-      <rect width={W} height={H} fill={base} />
-      <rect width={W} height={H} fill={`url(#${id}-ground)`} />
-      <g fill="none" stroke={lit} strokeOpacity="0.09" strokeWidth="1.4">
-        {contours(planet).map((pts, i) => <polyline key={i} points={pts} />)}
-      </g>
-      <rect width={W} height={H} fill={`url(#${id}-grid)`} />
-      <rect width={W} height={H} fill={`url(#${id}-vig)`} />
-    </svg>
-  )
-})
 
 export function ConquestChart({ data, account, spectating, onSpent }: { data: CqData; account: string; spectating: boolean; onSpent: () => void }) {
   const { run, runSequence, pending } = useTransaction()
@@ -185,7 +194,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     return () => { window.removeEventListener('keydown', key); window.removeEventListener('pointerdown', down) }
   }, [pmOpen])
   const [sel, setSel] = useState<number>(0)
-  const [tab, setTab] = useState<'orders' | 'place' | null>(null)
+  const [tab, setTab] = useState<'orders' | 'incoming' | null>(null)
   // Full screen (desktop): hides the site's top bar and menu; also asks the browser for full screen.
   const [full, setFull] = useState(false)
   useEffect(() => {
@@ -253,7 +262,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const side = (d: Div): Side => (d.mine ? 'me' : friend(d) ? 'us' : d.ally ? 'foe' : 'solo')
   const label = (d: Div) => (d.mine ? 'You' : d.ally || d.owner)
   /** Who a foe is, on the map: "[TAG] account", or just the account without an alliance. */
-  const who = (d: Div) => (d.ally ? `[${d.ally}] ${d.owner}` : d.owner)
+  const who = (d: Div) => (d.ally ? `[${d.ally}]` : d.owner)
   const here = (id: number) => divs.filter((d) => !d.moving && d.planet === p && d.sector === id)
   const coming = (id: number) => divs.filter((d) => d.moving && d.toPlanet === p && d.toSector === id)
   /**
@@ -366,7 +375,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     const tags = sd === 'foe' ? [...new Set(held.map((pl) => holderOf(pl.id)!.ally))] : []
     return { sd, held, on, pays, seats: held.filter((pl) => pl.seat).map(nameOf), tags }
   })
-  const anyHeld = control.some((c) => c.held.length > 0)
   /** Per planet: lands held and divisions there or on the way, for you, your alliance and everyone else. */
   const planetSums = PLANETS.map((_, i) => {
     const who = (o: string) => (o === account ? 0 : myAlly && allyOf.get(o) === myAlly ? 1 : 2)
@@ -555,7 +563,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
       const mv = sc[sc.length - 2], hit = sc[sc.length - 1]
       if (!pl || mv.blocked) continue
       const res = pl.hall === 0 ? 'port' : hit.holder?.owner === account ? 'own' : hit.why === 'allied place' ? 'ally' : !hit.ok ? 'off' : (hit.fight?.result ?? 'win')
-      const label = res === 'port' ? 'Port' : res === 'own' ? 'Yours' : res === 'ally' ? 'Ally' : res === 'off' ? (hit.why === '0 integrity' ? '0 integrity' : hit.why.replace('max', 'Max')) : OUTCOME[res as keyof typeof OUTCOME]
+      const label = res === 'port' ? 'Port' : res === 'own' ? 'Yours' : res === 'ally' ? 'Ally' : res === 'off' ? (hit.why === '0 integrity' ? '0 integrity' : hit.why.replace('max', 'Max')) : ({ win: 'Takes', ko: 'K.O.', draw: 'Draw', loss: 'Loses' } as Record<string, string>)[res]
       reach.set(id, { res, label, arrive: mv.end })
     }
   }
@@ -576,13 +584,13 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     return n ? `Leaves ${name} · misses ${n} ${n === 1 ? 'payout' : 'payouts'}` : ''
   })()
 
-  const view = tab ?? (account ? 'orders' : 'place')
+  const view = tab ?? 'orders'
   function pick(id: number) {
     setFocus(null)
     if (picking && cur) { addSteps(cur, routeTo(cur, id)); setPicking(false); return }
     setSel(id)
     const d = rows.find((x) => startOf(x, now).at === id)
-    if (d) { setSelDiv(d.cid); setTab('orders') } else setTab('place')
+    if (d) { setSelDiv(d.cid); setTab('orders') } else setTab('orders')
   }
 
   // ---- the chart's roads and routes ----
@@ -591,7 +599,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     for (const a of places) for (const s of a.steps) { const b = places.find((x) => x.id === s); if (b && a.id < b.id) out.push([a, b]) }
     return out
   }, [places])
-  const pct = (pl: { x: number; y: number }) => ({ left: `${(pl.x / W) * 100}%`, top: `${(pl.y / H) * 100}%` })
   const routes = divs.filter((d) => d.moving && d.planet === p && d.toPlanet === p)
   /**
    * Where a division on the way is: a move can cross several roads (the shortest path), each taking
@@ -622,7 +629,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const [names, setNames] = useState(() => { try { return localStorage.getItem('pd-conq-names') !== 'off' } catch { return true } })
   // foes' alliance tag / wallet on the map
   /** Height of the division list in the dock; drag the bar under it (or use the arrow keys on it). */
-  const [listH, setListH] = useState(() => { try { const v = Number(localStorage.getItem('pd-conq-listh')); return v >= 96 ? v : 340 } catch { return 340 } })
+  const [listH, setListH] = useState(() => { try { const v = Number(localStorage.getItem('pd-conq-listh')); return v >= 96 ? v : 220 } catch { return 220 } })
   useEffect(() => { try { localStorage.setItem('pd-conq-listh', String(Math.round(listH))) } catch { /* private mode */ } }, [listH])
   const clampH = (h: number) => Math.max(96, Math.min(900, h))
   const dragList = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -654,523 +661,658 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const season = `Season ${String(data.season.id).padStart(2, '0')}`
   const status = ['Draft', 'Enrolment open', 'Running', 'Closed'][data.season.status] ?? ''
 
-  return (
-    <section className="cqc" ref={secRef} style={{ ['--accent' as string]: ACCENT[p] }}>
 
+  // ---- the board: printed lands (canvas, repainted when a land changes hands) under one svg ----
+  const fields = useBoardFields(p, places)
+  const sides = useMemo(() => {
+    const m = new Map<number, string>()
+    for (const pl of places) { const h = holderOf(pl.id); if (h && !h.down) m.set(pl.id, side(h)) }
+    return m
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [places, divs, holderCid, myAlly, account])
+  const sideKey = [...sides].map(([k, v]) => `${k}${v[0]}`).join('')
+  const cvRef = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    if (fields && cvRef.current) paintBoard(cvRef.current, fields, places, sides)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fields, sideKey])
+  /** The frame shows all of VIEW and fills the rest of its shape with more board (or sea past the world's edge). */
+  const worldRef = useRef<HTMLDivElement>(null)
+  const [box, setBox] = useState({ w: 1200, h: 1000 })
+  useLayoutEffect(() => {
+    const el = worldRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => { const r = el.getBoundingClientRect(); if (r.width && r.height) setBox({ w: r.width, h: r.height }) })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  /** The lands' own extent (Voronoi reach around the places), so the board fills the frame. */
+  const fit = useMemo(() => {
+    if (!places.length) return VIEW
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+    for (const pl of places) { x0 = Math.min(x0, pl.x); y0 = Math.min(y0, pl.y); x1 = Math.max(x1, pl.x); y1 = Math.max(y1, pl.y) }
+    const m = 130
+    return { x: x0 - m, y: y0 - m - 30, w: x1 - x0 + 2 * m, h: y1 - y0 + 2 * m + 30 }
+  }, [places])
+  const vb = (() => {
+    const a = box.w / box.h
+    const V = fit, w = a > V.w / V.h ? V.h * a : V.w, h = w / a
+    return { x: V.x + V.w / 2 - w / 2, y: V.y + V.h / 2 - h / 2, w, h }
+  })()
+  const cvPos = { left: `${((VX - vb.x) / vb.w) * 100}%`, top: `${((VY - vb.y) / vb.h) * 100}%`, width: `${(VW / vb.w) * 100}%`, height: `${(VH / vb.h) * 100}%` }
+  // phones: the board scrolls inside its frame; bring the picked land into view when the planet changes
+  const panRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const pan = panRef.current, pl = placeOf(sel) ?? places[0]
+    if (!pan || !pl || pan.scrollWidth <= pan.clientWidth + 2) return
+    pan.scrollLeft = ((pl.x - vb.x) / vb.w) * pan.scrollWidth - pan.clientWidth / 2
+    pan.scrollTop = ((pl.y - vb.y) / vb.h) * pan.scrollHeight - pan.clientHeight / 2
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p, box.w > 0])
 
-      <div className="cqc__stage">
-        <div className="cqc__scroll">
-          <div className="cqc__chart" role="group" aria-label={`${PLANETS[p].name}: 40 places`}>
-            <Terrain planet={p} />
-            <div className="cqc__tlg">
-              <div className="cqc__pm">
-                <button type="button" className="cqc__pp" style={{ ['--pc' as string]: ACCENT[p] }} aria-expanded={pmOpen} aria-haspopup="listbox" title="Every planet" onClick={() => setPmOpen(!pmOpen)}>
-                  <b>{PLANETS[p].name}</b>
-                  <span className="cqc__ppn" aria-label="Lands held: you, alliance, others">
-                    {planetSums[p].lands.map((v, k) => v > 0 && <span key={k} className={SIDE3[k]}>{v}</span>)}
-                  </span>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-                </button>
-                {pmOpen && (
-                  <div className="cqc__pl" role="listbox" aria-label="Planet">
-                    <div className="cqc__plh is-g"><span /><span>Lands</span><span>Divisions</span></div>
-                    <div className="cqc__plh"><span>Planet</span>{[0, 1].map((g) => ['You', 'Ally', 'Foe'].map((l, k) => <span key={g + l} className={SIDE3[k]}>{l}</span>))}</div>
-                    {PLANETS.map((pl, i) => {
-                      const sm = planetSums[i]
-                      return (
-                        <button key={pl.key} type="button" role="option" aria-selected={i === p} className={`cqc__plr ${i === p ? 'is-on' : ''}`} style={{ ['--pc' as string]: ACCENT[i] }} onClick={() => pickPlanet(i)}>
-                          <span className="cqc__pln">
-                            <span>{pl.name}</span>
-                            <span className="cqc__plbar">{sm.lands.map((v, k) => <i key={k} className={SIDE3[k]} style={{ width: `${(v / sm.total) * 100}%` }} />)}</span>
-                          </span>
-                          {[...sm.lands, ...sm.divs].map((v, k) => <span key={k} className={`${SIDE3[k % 3]} ${v ? '' : 'is-z'}`}>{v || '–'}</span>)}
-                        </button>
-                      )
-                    })}
-                  </div>
+  /** What each of your divisions would do against the picked land's holder (a foe's, with integrity left). */
+  const selFoe = selHolder && !friend(selHolder) && !selHolder.down ? selHolder : null
+  const selHo: Holder | null = selFoe && selPlace ? { cid: selFoe.cid, owner: selFoe.owner, team: team(selFoe), atk: selFoe.atk, def: selFoe.def, fort: fortOf(selPlace.id), left: selFoe.left } : null
+  const selNeeds = selHo ? attackNeeds(selHo) : null
+  const vsOf = (d: { atk: number; def: number; left: number }) => { if (!selHo) return null; const run = attackRun({ atk: d.atk, def: d.def, left: d.left }, selHo); return run.n === 1 ? (run.ko ? 'ko' : 'w') : 'lo' }
+  const VS = { ko: 'K.O.', w: 'Takes', lo: 'Wears' } as const
+  /** Foes on the way to lands you or your alliance hold on this planet, soonest first. */
+  const incoming = routes
+    .filter((d) => !friend(d) && !d.down && (d.arriveAt ?? 0) > now)
+    .map((d) => {
+      const h = holderOf(d.toSector)
+      if (!h || !friend(h) || h.down) return null
+      const ho: Holder = { cid: h.cid, owner: h.owner, team: team(h), atk: h.atk, def: h.def, fort: fortOf(d.toSector), left: h.left }
+      return { d, h, r: attackRun({ atk: d.atk, def: d.def, left: d.left }, ho) }
+    })
+    .filter((x): x is NonNullable<typeof x> => !!x)
+    .sort((a, b) => (a.d.arriveAt ?? 0) - (b.d.arriveAt ?? 0))
+  const where = (d: PlanDiv) => {
+    const st = startOf(d, now), e = endOf(d)
+    if (!arrived(d)) return { cls: 'mv', text: `→${nameAt(d.toPlanet, d.toSector)} ${fmtShort(Math.round(((d.arriveAt ?? now) - now) / 60000))}` }
+    const at = `${st.planet !== p ? `${PLANETS[st.planet].name.slice(0, 3)} ` : ''}${nameAt(st.planet, st.at)}`
+    if (e.planet === st.planet && e.at !== st.at) return { cls: '', text: `${at}→${nameAt(e.planet, e.at)}` }
+    return { cls: d.state === 1 ? 'hold' : '', text: at }
+  }
+  const plateOf = (pl: CqPlace) => {
+    const fixed = p === 4 && pl.seat ? PLATE_AT[pl.hall] : null
+    const [dx, dy, a] = fixed ?? (pl.seat ? (pl.y < 190 ? [0, 78, 'middle'] : [0, -62, 'middle']) : (pl.y > 900 ? [0, -52, 'middle'] : [0, 60, 'middle']))
+    const name = fullNameOf(pl), pr = pay(pl)
+    const sub = `${SECTOR_KINDS[pl.hall].kind.replace(/ [AM]\d$/, '')}${pr ? ` · ${formatNumber(pr.amount, pr.amount < 1 ? 3 : 2)} ${TOKEN_NAME[pr.tok]}` : ''}`
+    const w = Math.max(name.length * 15 + 30, sub.length * 8.2 + 24)
+    const x = pl.x + dx, y = pl.y + dy - 8, ax = a === 'start' ? x : x - w / 2
+    return { name, sub, w, ax, y }
+  }
+  const stepLine = (s: Planned) => {
+    const st = s.step
+    if (st.k === 'move') return { verb: st.planet !== (curPlan[s.i - 1]?.planet ?? (cur ? startOf(cur, now).planet : p)) ? 'Jump to' : 'Move to', what: st.planet !== (curPlan[s.i - 1]?.planet ?? (cur ? startOf(cur, now).planet : p)) ? PLANETS[st.planet].name : nameAt(st.planet, st.to), sub: `arrives ${hm(s.end)} · ${fmtShort(Math.max(0, Math.round((s.end - Math.max(now, s.start)) / 60000)))}` }
+    if (st.k === 'repair') return { verb: 'Repair', what: '', sub: `${formatNumber(s.nanites, s.nanites < 0.1 ? 3 : 2)} Nanites` }
+    if (st.k === 'wait') return { verb: 'Take', what: nameAt(s.planet, s.at), sub: 'as soon as it is empty' }
+    const vsH = s.holder && s.holder.cid !== cur?.cid ? s.holder : null
+    return { verb: vsH ? 'Attack' : 'Take', what: nameAt(s.planet, s.at), sub: vsH ? `vs ${vsH.team === vsH.owner ? vsH.owner : `[${vsH.team}]`} · ${n0(Math.floor(vsH.def * (1 + 0.1 * vsH.fort)))} DEF${s.start > now ? ` · ${hm(s.start)}` : ''}` : (s.start > now ? hm(s.start) : 'now') }
+  }
+  const FIGHT: Record<string, string> = { win: 'Takes', ko: 'K.O.', draw: 'Draw', loss: 'Loses' }
+  const sideName = (sd: Side) => (sd === 'me' ? 'You' : sd === 'us' ? myAlly || 'Alliance' : 'Enemy')
+
+  // ---- the picked land's card ----
+  const landCard = selPlace && (() => {
+    const h = selHolder
+    const hs = h ? side(h) : null
+    const pr = pay(selPlace)
+    const fd = h ? Math.floor(h.def * (1 + 0.1 * fortOf(selPlace.id))) : 0
+    const run = selHo && cur ? attackRun({ atk: cur.atk, def: cur.def, left: cur.left }, selHo) : null
+    const mineAt = cur ? vsOf(cur) : null
+    const one = selNeeds ? selNeeds.beat === selNeeds.ko : false
+    const others = groups.filter(([g]) => g !== 'Holding')
+    return (
+      <div className="cqc__land">
+        <div className="cqc__lph">
+          <span className="cqc__k"><i style={{ background: hs ? SIDE_COLOR[hs] : selPlace.hall === 0 ? CREAM : '#5c5f66' }} />{SECTOR_KINDS[selPlace.hall].kind.replace(/ [AM]\d$/, '')} · {hallNames[selPlace.hall]}{h ? ` · held by ${h.mine ? 'you' : h.ally ? `[${h.ally}]` : h.owner}` : selPlace.hall === 0 ? '' : ' · free'}</span>
+          <h4>{nameOf(selPlace)} · {fullNameOf(selPlace)}</h4>
+        </div>
+        {run && cur && (
+          <div className={`cqc__yv ${Number.isFinite(run.n) ? (run.n === 1 ? 'is-one' : 'is-many') : 'is-no'}`}>
+            <span>Your {n0(cur.atk)} ATK</span>
+            <b>{run.stuck ? 'Cannot hurt them' : run.out ? `Runs out after ${run.done}` : run.n === 1 ? (run.ko ? 'K.O. in 1 attack' : 'Takes it in 1 attack') : `Takes it in ${run.n} attacks`}</b>
+          </div>
+        )}
+        {h && (
+          <div className={`cqc__holder is-${hs}`}>
+            <span><b>{h.mine ? 'You' : h.ally ? `[${h.ally}]` : h.owner}</b><small>{n0(h.atk)} ATK · {n0(fd)} DEF{fortOf(selPlace.id) ? ` · fort ${fortOf(selPlace.id)}` : ''}</small></span>
+            <em className={h.pct < 34 ? 'is-low' : ''}>{h.pct}%</em>
+          </div>
+        )}
+        {selNeeds && (
+          <ol className="cqc__lad" aria-label="ATK you need">
+            {selNeeds.beat > 10 && <li className={`lo ${mineAt === 'lo' ? 'is-you' : ''}`}><span className="n">&lt;{n0(selNeeds.beat)}</span><span className="t"><b>Wears</b>needs several attacks</span></li>}
+            {!one && <li className={`w ${mineAt === 'w' ? 'is-you' : ''}`}><span className="n">{n0(selNeeds.beat)}+</span><span className="t"><b>Takes</b>they keep some integrity</span></li>}
+            <li className={`ko ${mineAt === 'ko' ? 'is-you' : ''}`}><span className="n">{n0(selNeeds.ko)}+</span><span className="t"><b>K.O.</b>{selFoe && selFoe.pct < 100 ? `they are at ${selFoe.pct} %` : 'they drop to 0 %'}</span></li>
+          </ol>
+        )}
+        <dl className="cqc__facts">
+          {pr && <div><dt>Pays</dt><dd>{formatNumber(pr.amount, pr.amount < 1 ? 4 : 2)} {TOKEN_NAME[pr.tok]}</dd></div>}
+          {selPlace.cap > 0 && <div><dt>Max cards</dt><dd>{selPlace.cap}</dd></div>}
+          {h && <div><dt>Supply</dt><dd className={linked(selPlace.id) ? 'ok' : 'bad'}>{linked(selPlace.id) ? 'Linked' : 'Cut off'}</dd></div>}
+          {(fortOf(selPlace.id) > 0 || h?.mine) && selPlace.hall > 0 && (
+            <div>
+              <dt>Fort</dt>
+              <dd>
+                {fortOf(selPlace.id) ? `${fortOf(selPlace.id)} · +${fortOf(selPlace.id) * 10} %` : 'None'}
+                {h?.mine && fortOf(selPlace.id) < 5 && (
+                  <button type="button" className="cqc__btn is-sm" disabled={spectating || busy || (balance?.def ?? 0) < 15} title={spectating ? 'Read-only: not your account' : (balance?.def ?? 0) < 15 ? 'Needs 15 DEF in the in-game balance' : 'Raise the fort: +10 % DEF'} onClick={() => void fortify(selPlace.id)}>Raise · 15 DEF</button>
                 )}
-              </div>
-            {!ended && (
-              <div className="cqc__paytag" aria-label="Next payout">
-                <span>{notYet ? 'First payout' : 'Next payout'}</span>
-                <b>{clock(Math.max(0, nextPay - now))}</b>
-                <em className={amounts(paySums.me).length ? '' : 'is-none'}>{amounts(paySums.me).length ? amounts(paySums.me).map((a) => `${formatNumber(a.v, a.v < 1 ? 3 : 2)} ${a.tok}`).join(' + ') : 'nothing yet'}</em>
-              </div>
-            )}
+              </dd>
             </div>
-            <div className="cqc__tr">
-              {anyHeld && (
-                <div className="cqc__hold" aria-label={`Who holds ${PLANETS[p].name}`}>
-                  <div className="cqc__sbar">
-                    {control.filter((c) => c.held.length).map((c) => (
-                      <i key={c.sd} style={{ ['--c' as string]: SIDE_COLOR[c.sd], width: `${(c.held.length / places.length) * 100}%` }}>
-                        <u style={{ width: `${(c.on.length / c.held.length) * 100}%` }} />
-                      </i>
-                    ))}
-                  </div>
-                  <div className="cqc__skeys">
-                    {control.filter((c) => c.held.length).map((c) => (
-                      <span key={c.sd} style={{ ['--c' as string]: SIDE_COLOR[c.sd] }} title={`${c.held.length} lands · ${c.on.length} linked · ${c.pays.length ? `pays ${c.pays.map(([k, v]) => `${formatNumber(v, 3)} ${TOKEN_NAME[k]}`).join(' + ')}` : 'cut off, pays nothing'}`}>
-                        <i />{c.sd === 'me' ? 'You' : c.sd === 'us' ? myAlly || 'Alliance' : c.sd === 'foe' ? c.tags.join(', ') : 'No alliance'} <b>{c.held.length}</b>
-                        {c.seats.length > 0 && <em>{c.seats.join(',')}</em>}
-                      </span>
-                    ))}
-                    <span className="is-free">{places.length - control.reduce((a, c) => a + c.held.length, 0)} free</span>
-                  </div>
-                </div>
-              )}
-                <span className="cqc__season" title={`${season} · ${status}`}>S{String(data.season.id).padStart(2, '0')} · {notYet ? 'starts in ' : ''}{dhm(Math.max(0, notYet ? data.season.opensAt - now : data.season.endAt - now))}</span>
-  <button type="button" className={`cqc__names ${names ? 'is-on' : ''}`} aria-pressed={names} onClick={toggleNames}>Names</button>
-              <button type="button" className={`cqc__names ${players ? 'is-on' : ''}`} aria-pressed={players} title="Show who holds lands and who is on the way" onClick={togglePlayers}>Players</button>
-              <button type="button" className="cqc__names" disabled={!cur && focus === null} title="Deselect all divisions" onClick={deselect}>Deselect</button>
-              <button type="button" className="cqc__ic" title="Spent & earned" aria-label="Spent and earned" onClick={onSpent}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM9 10h6M9 14h6M9 18h4" /></svg></button>
-              <button type="button" className="cqc__ic cqc__fullbtn" aria-pressed={full} title={full ? 'Back to the site (Esc)' : 'Full screen'} aria-label={full ? 'Exit full screen' : 'Full screen'} onClick={() => setFull(!full)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={full ? "M9 4v5H4M15 4v5h5M20 15h-5v5M4 15h5v5" : "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"} /></svg></button>
-            </div>
-            {account && (myDivs.length > 0 || owed.length > 0) && (
-              <div className="cqc__cmd">
-                {owed.length > 0 && (
-                  <button type="button" className="cqc__claim" disabled={spectating || busy} title={spectating ? 'Read-only: not your account' : undefined} onClick={() => void claim()}>
-                    Claim {owed.map(([k, v]) => `${formatNumber(v, 2)} ${TOKEN_NAME[k] ?? k}`).join(' + ')}
-                  </button>
-                )}
-                {myDivs.length > 0 && (
+          )}
+        </dl>
+        {others.filter(([, l]) => l.length).map(([g, l]) => (
+          <div key={g} className="cqc__grp">
+            <span className="cqc__k">{g} · {l.length}</span>
+            <ul>
+              {l.map((d) => {
+                const m = d.mine ? myDivs.find((x) => x.cid === d.cid) : undefined
+                const body = (
                   <>
-                    <button type="button" className="cqc__execgo" disabled={!due.length || busy || !!execWhy} title={execWhy || undefined} onClick={() => void execute()}>
-                      {busy && pending === 'conq-plan' ? 'Signing…' : sends.length ? <>Execute {sends.length}<small>{needDef} DEF{needNan ? ` · ${formatNumber(needNan, needNan < 0.1 ? 3 : 2)} Nanites` : ''}</small></> : due.length ? 'Update plans' : 'Nothing due'}
-                    </button>
-                    <span className="cqc__due" title={watching > 0 ? `${watching} waiting` : undefined}>
-                      <span>Next</span>
-                      <b>{Number.isFinite(nextAt) ? clock(nextAt - now) : '—'}</b>
-                    </span>
-                    <label className="cqc__auto" title="Send due orders by themselves while this page is open"><input type="checkbox" checked={auto} disabled={spectating} onChange={(e) => setAuto(e.target.checked)} /><i />Auto</label>
+                    <i style={{ background: SIDE_COLOR[side(d)] }} />
+                    <b>{d.mine ? 'You' : d.ally ? `[${d.ally}]` : d.owner}</b>
+                    <span>{n0(d.atk)} ATK · {n0(d.def)} DEF{d.moving ? ` · ${fmtShort(minutesTo(d))}` : ''}</span>
+                    <em className={d.pct < 34 ? 'is-low' : ''}>{d.pct}%</em>
                   </>
-                )}
-              </div>
-            )}
-            <svg className="cqc__over" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
-              {(['me', 'us', 'foe', 'solo'] as Side[]).map((sd) => (
-                <g key={sd} fill={SIDE_COLOR[sd]} opacity="0.2">
-                  {places.filter((pl) => { const h = holderOf(pl.id); return h && side(h) === sd }).map((pl) => <circle key={pl.id} cx={pl.x} cy={pl.y} r={pl.seat ? 96 : 74} />)}
-                </g>
-              ))}
-              {roads.map(([a, b]) => {
-                const ha = holderOf(a.id), hb = holderOf(b.id)
-                const held = ha && hb && side(ha) === side(hb) ? side(ha) : a.hall === 0 && hb ? side(hb) : b.hall === 0 && ha ? side(ha) : null
-                return (
-                  <g key={`${a.id}-${b.id}`}>
-                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="cqc__road-under" />
-                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={`cqc__road ${held ? `is-${held}` : ''}`} />
-                  </g>
                 )
+                return <li key={d.cid}>{m ? <button type="button" title="Give this division orders" onClick={() => { setDfilter(onSel(m) ? 'here' : 'all'); pickDiv(m) }}>{body}</button> : <div>{body}</div>}</li>
               })}
-              {/* the selected division's route last, so it draws on top of the others */}
-              {[...onRoad].sort((r1, r2) => Number(r1.d.cid === focusCid) - Number(r2.d.cid === focusCid)).map(({ d, pts, seg, x, y, ang }) => (
-                <g key={d.cid} className={`cqc__route ${focusCid === d.cid ? 'is-focus' : focus !== null ? 'is-dim' : ''}`} stroke={SIDE_COLOR[side(d)]} style={{ ['--sel' as string]: SIDE_COLOR[side(d)], ['--orb' as string]: ORBIT_COLOR[side(d)] }}>
-                  {/* hairline path: travelled part faint, the rest dashed; the division itself is a ringed token */}
-                  <polyline className="done" points={[...pts.slice(0, seg + 1), { x, y }].map((q) => `${q.x},${q.y}`).join(' ')} />
-                  <polyline className="todo" points={[{ x, y }, ...pts.slice(seg + 1)].map((q) => `${q.x},${q.y}`).join(' ')} />
-                  {(() => {
-                    const r = 11 * MARK_SCALE[sizeTier(d)]
-                    return (
-                      <>
-                        <g className="tok" transform={`translate(${x} ${y})`}>
-                          <circle className="sh" r={r + 4} />
-                          {focusCid === d.cid && <circle className="orb" r={r + 9} />}
-                          <circle className="rg" r={r} />
-                          <path transform={`rotate(${ang}) scale(${r / 11})`} d="M-8 -8 11 0 -8 8 -3 0z" className="hd" style={{ fill: focusCid === d.cid ? 'var(--sel)' : SIDE_COLOR[side(d)] }} />
-                        </g>
-                        {(d.mine || side(d) === 'us' || focusCid === d.cid) && <text className="cqc__tketa" x={x} y={y + r + 20} style={{ fill: focusCid === d.cid ? 'var(--sel)' : SIDE_COLOR[side(d)] }}>{fmtMin(minutesTo(d)).replace(/ (?=[hm])/g, '')}</text>}
-                        {players && !d.mine && <text className="cqc__mktag" x={x} y={y - r - 12}>{who(d)}</text>}
-                      </>
-                    )
-                  })()}
-                </g>
-              ))}
-              {cur && reach.size > 0 && (() => {
-                const a = placeOf(endOf(cur).at)
-                return a ? reachIds.filter((id) => a.steps.includes(id)).map((id) => { const b = placeOf(id)!; return <line key={id} className={`cqc__reach c-${reach.get(id)!.res}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} /> }) : null
-              })()}
-              {preview && preview.length > 2 && (
-                <polyline className={`cqc__reach is-path c-${reach.get(hover!)!.res}`} points={preview.map((q) => `${q.x},${q.y}`).join(' ')} />
-              )}
-              {planPath && planPath.length > 1 && (
-                <g className="cqc__planpath">
-                  <path className="under" d={planPath.map((q, i) => `${i ? 'L' : 'M'}${q.x} ${q.y}`).join('')} />
-                  <path d={planPath.map((q, i) => `${i ? 'L' : 'M'}${q.x} ${q.y}`).join('')} />
-                </g>
-              )}
-              {cur && curPlan.map((s) => {
-                if (s.blocked || s.planet !== p) return null
-                const q = placeOf(s.at)
-                if (!q) return null
-                const off = curPlan.filter((o) => o.i < s.i && o.planet === p && o.at === s.at && !o.blocked).length
-                return (
-                  <g key={s.i} className="cqc__stepdot" transform={`translate(${q.x + 28 + off * 30} ${q.y - 30})`}>
-                    <circle r="15" />
-                    <text>{s.i + 1}</text>
-                  </g>
-                )
-              })}
-              {/* picked division standing on a land: the same orbit as a moving one, around that land */}
-              {(() => {
-                if (!cur || focusCid === cur.cid) return null
-                const at = startOf(cur, now)
-                const pl = at.planet === p ? placeOf(at.at) : undefined
-                return pl ? <g className="cqc__standorb" transform={`translate(${pl.x} ${pl.y})`} style={{ ['--orb' as string]: ORBIT_COLOR.me }}><circle className="orb" r={pl.seat ? 50 : 38} /></g> : null
-              })()}
-              {/* corner brackets on the selected land */}
-              {selPlace && selPlace.planet === p && <path className="cqc__ret" transform={`translate(${selPlace.x} ${selPlace.y})`} d="M-36 -22V-36H-22M22 -36H36V-22M36 22V36H22M-22 36H-36V22" />}
-            </svg>
+            </ul>
+          </div>
+        ))}
+      </div>
+    )
+  })()
 
-            {onRoad.map(({ d, x, y }) => (
-              <span key={d.cid} className={`cqc__mkhit ${focus === d.cid ? 'is-on' : ''}`} style={pct({ x, y })} tabIndex={0} role="button" aria-pressed={focusCid === d.cid} onClick={() => { if (d.mine) { if (cur?.cid === d.cid) { setSelDiv(-1); setPicking(false) } else { setSelDiv(d.cid); setTab('orders') } setFocus(null) } else setFocus((f) => (f === d.cid ? null : d.cid)) }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); (e.currentTarget as HTMLElement).click() } }} aria-label={`${label(d)} on the way to ${nameOf(placeOf(d.toSector)!)}`}>
-                <span className="cqc__mktip" style={{ ['--sc' as string]: SIDE_COLOR[side(d)] }}>
-                  <b>{label(d)} → {nameOf(placeOf(d.toSector)!)}</b>
-                  {n0(d.atk)} ATK · {n0(d.def)} DEF · {fmtMin(minutesTo(d))}
-                </span>
-              </span>
-            ))}
-            {places.map((pl) => {
-              const h = holderOf(pl.id)
-              const kind = KIND[pl.hall]
-              const n = [...here(pl.id).filter((d) => d !== h), ...coming(pl.id)].filter((d) => !d.down).length
-              const mineHere = [...here(pl.id), ...coming(pl.id)].some((d) => d.mine)
-              // Names off: no plates at all, only the one under the pointer.
-              const showPlate = hover === pl.id || (names && (pl.seat || sel === pl.id || reach.has(pl.id)))
-              const pr = pay(pl)
-              const flip = pl.y < 150
-              return (
-                <div
-                  key={pl.id}
-                  className={`cqc__pin is-${kind} ${pl.seat ? 'is-seat' : ''} ${h ? `held-${side(h)}` : ''} ${sel === pl.id ? 'is-sel' : ''} ${picking ? 'is-pickable' : ''} ${reach.has(pl.id) ? 'is-reach' : ''} ${flip ? 'is-below' : ''} ${pl.x > 1180 ? 'is-left' : ''} ${pl.y > 930 ? 'is-up' : ''}`}
-                  style={{ ...pct(pl), ['--pin' as string]: HALL_COLOR[pl.hall] }}
-                >
-                  <button
-                    type="button"
-                    className="cqc__mark"
-                    aria-label={`${nameOf(pl)}, ${fullNameOf(pl)}, ${SECTOR_KINDS[pl.hall].kind}${n ? `, ${n} ${n === 1 ? 'division' : 'divisions'} here` : ''}${h ? `, held by ${label(h)}` : ''}`}
-                    aria-pressed={sel === pl.id}
-                    onClick={() => pick(pl.id)}
-                    onMouseEnter={() => setHover(pl.id)}
-                    onMouseLeave={() => setHover((x) => (x === pl.id ? null : x))}
-                    onFocus={() => setHover(pl.id)}
-                    onBlur={() => setHover((x) => (x === pl.id ? null : x))}
-                  >
-                    <b className="cqc__code" aria-hidden="true">{nameOf(pl)}</b>
-                  </button>
-                  {n > 0 && (
-                    <span className={`cqc__pips ${mineHere ? 'is-me' : ''}`} aria-hidden="true">
-                      {Array.from({ length: Math.min(n, 4) }, (_, k) => <i key={k} />)}
-                      {n > 4 && <em>+</em>}
-                    </span>
-                  )}
-                  {h?.down && <span className="cqc__zero">0</span>}
-                  {players && h && !h.mine && <span className="cqc__tag is-who">{who(h)}</span>}
-                  {(() => { const th = threatOf(pl.id); return th && <span className={`cqc__threat is-${th.kind}`} title={th.text} aria-label={`Under threat: ${th.text}`}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5" /><path d="M12 2v5M12 17v5M2 12h5M17 12h5" /><circle className="f" cx="12" cy="12" r="2" /></svg></span> })()}
-                  {reach.has(pl.id) && <span className={`cqc__mv c-${reach.get(pl.id)!.res}`} style={{ ['--d' as string]: `${reachIds.indexOf(pl.id) * 70}ms` }}>{reach.get(pl.id)!.label}</span>}
-                  {h && !reach.has(pl.id) && (() => {
-                    const fd = Math.floor(h.def * (1 + 0.1 * fortOf(pl.id)))
+  return (
+    <section className="cqc" ref={secRef}>
+      <div className="cqc__box">
+        <div className="cqc__map">
+          {/* ---- top left: planet, lands held, payout ---- */}
+          <div className="cqc__hud is-tl">
+            <div className="cqc__pm">
+              <button type="button" className="cqc__chip cqc__planet" aria-expanded={pmOpen} aria-haspopup="listbox" title="Every planet" onClick={() => setPmOpen(!pmOpen)}>
+                {PLANETS[p].name}
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+              </button>
+              {pmOpen && (
+                <div className="cqc__pl" role="listbox" aria-label="Planet">
+                  <div className="cqc__plh is-g"><span /><span>Lands</span><span>Divisions</span></div>
+                  <div className="cqc__plh"><span>Planet</span>{[0, 1].map((g) => ['You', 'Ally', 'Foe'].map((l, k) => <span key={g + l} className={SIDE3[k]}>{l}</span>))}</div>
+                  {PLANETS.map((pl, i) => {
+                    const sm = planetSums[i]
                     return (
-                      <span className={`cqc__str ${fortOf(pl.id) ? 'is-fort' : ''}`} title={`DEF with fort ${n0(fd)} · ATK ${n0(h.atk)} · integrity ${h.pct} %${fortOf(pl.id) ? ` · fort ${fortOf(pl.id)}` : ''}`}>
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6z" /></svg>
-                        {kshort(fd)}
-                        <i><b className={h.pct < 34 ? 'is-low' : h.pct < 67 ? 'is-mid' : ''} style={{ width: `${h.pct}%` }} /></i>
-                      </span>
+                      <button key={pl.key} type="button" role="option" aria-selected={i === p} className={`cqc__plr ${i === p ? 'is-on' : ''}`} onClick={() => pickPlanet(i)}>
+                        <span className="cqc__pln">
+                          <span>{pl.name}</span>
+                          <span className="cqc__plbar">{sm.lands.map((v, k) => <i key={k} className={SIDE3[k]} style={{ width: `${(v / sm.total) * 100}%` }} />)}</span>
+                        </span>
+                        {[...sm.lands, ...sm.divs].map((v, k) => <span key={k} className={`${SIDE3[k % 3]} ${v ? '' : 'is-z'}`}>{v || '–'}</span>)}
+                      </button>
                     )
-                  })()}
-                  {showPlate && (
-                    <span className="cqc__plate" aria-hidden="true">
-                      <b>{fullNameOf(pl)}</b>
-                      <small>
-                        {SECTOR_KINDS[pl.hall].kind}
-                        {pr ? ` · ${formatNumber(pr.amount, pr.amount < 1 ? 3 : 2)} ${TOKEN_NAME[pr.tok]}` : ''}
-                        {h && !pl.seat ? ` · ${label(h)}` : ''}
-                        {n > 0 && hover === pl.id ? ` · ${n} ${n === 1 ? 'division' : 'divisions'} here` : ''}
-                        {reach.has(pl.id) ? ` · arrives ${hm(reach.get(pl.id)!.arrive)} · 1 DEF` : ''}
-                      </small>
-                    </span>
-                  )}
+                  })}
                 </div>
-              )
-            })}
+              )}
+            </div>
+            <span className="cqc__chip cqc__score" title={control.filter((c) => c.held.length).map((c) => `${c.sd === 'solo' ? 'No alliance' : c.sd === 'foe' ? c.tags.map((t) => `[${t}]`).join(' ') || 'Enemy' : sideName(c.sd)}: ${c.held.length} lands · ${c.on.length} linked${c.seats.length ? ` · seats ${c.seats.join(', ')}` : ''}`).join('\n') || 'Nobody holds a land yet'} aria-label={`Lands held on ${PLANETS[p].name}: you ${planetSums[p].lands[0]}, alliance ${planetSums[p].lands[1]}, enemy ${planetSums[p].lands[2]}`}>
+              <small>Lands</small>
+              {planetSums[p].lands.map((v, k) => <b key={k} className={SIDE3[k]}>{v}</b>)}
+            </span>
+            {!ended && (
+              <span className="cqc__chip cqc__clock" title={`${notYet ? 'First payout' : 'Next payout'} · you get ${amounts(paySums.me).length ? amounts(paySums.me).map((a) => `${formatNumber(a.v, a.v < 1 ? 3 : 2)} ${a.tok}`).join(' + ') : 'nothing yet'}`}>
+                <small>Payout</small>
+                <b>{clock(Math.max(0, nextPay - now))}</b>
+              </span>
+            )}
+          </div>
+
+          {/* ---- top right: send what is due ---- */}
+          {account && (myDivs.length > 0 || owed.length > 0) && (
+            <div className="cqc__hud is-tr">
+              {owed.length > 0 && (
+                <button type="button" className="cqc__exec is-claim" disabled={spectating || busy} title={spectating ? 'Read-only: not your account' : undefined} onClick={() => void claim()}>
+                  Claim<small>{owed.map(([k, v]) => `${formatNumber(v, 2)} ${TOKEN_NAME[k] ?? k}`).join(' + ')}</small>
+                </button>
+              )}
+              {myDivs.length > 0 && (
+                <>
+                  <button type="button" className="cqc__exec" disabled={!due.length || busy || !!execWhy} title={execWhy || (sends.length ? `${needDef} DEF${needNan ? ` · ${formatNumber(needNan, needNan < 0.1 ? 3 : 2)} Nanites` : ''}` : undefined)} onClick={() => void execute()}>
+                    {busy && pending === 'conq-plan' ? 'Signing…' : sends.length ? `Execute ${sends.length}` : due.length ? 'Update plans' : 'Nothing due'}
+                  </button>
+                  <span className="cqc__chip cqc__clock" title={watching > 0 ? `${watching} waiting to take a land` : 'Next order due'}>
+                    <small>Next</small>
+                    <b>{Number.isFinite(nextAt) ? clock(nextAt - now) : '—'}</b>
+                  </span>
+                  <label className="cqc__chip cqc__auto" title="Send due orders by themselves while this page is open"><input type="checkbox" checked={auto} disabled={spectating} onChange={(e) => setAuto(e.target.checked)} /><i />Auto</label>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* phones: the picked division and the Move tool right above the board, so an order needs no scrolling */}
+          {cur && (() => {
+            const v = vsOf(cur)
+            return (
+              <div className="cqc__arm">
+                <span className="cqc__armd"><Tally t={sizeTier(cur)} /><b>{n0(cur.atk)}</b><small>ATK</small><em>{nameAt(startOf(cur, now).planet, startOf(cur, now).at)}</em></span>
+                {v && selPlace && !picking && <span className={`cqc__vs ${v}`}>{VS[v]} {nameOf(selPlace)}</span>}
+                <button type="button" className={picking ? 'cqc__btn is-on' : 'cqc__btn'} onClick={() => setPicking(!picking)}>{picking ? 'Tap a land ×' : 'Move'}</button>
+              </div>
+            )
+          })()}
+          <div className="cqc__pan" ref={panRef}>
+            <div className="cqc__world" ref={worldRef} role="group" aria-label={`${PLANETS[p].name}: ${places.length} lands`}>
+              <canvas ref={cvRef} className="cqc__print" style={cvPos} aria-hidden="true" />
+              {!fields && <span className="cqc__loading">Printing the board…</span>}
+              <svg className="cqc__ov" viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} preserveAspectRatio="xMidYMid meet">
+                <defs>
+                  <marker id="cqc-arw" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto"><path d="M0 0 10 5 0 10z" fill={SIDE_COLOR.me} stroke={INK} strokeWidth="1" /></marker>
+                </defs>
+                <g className="cqc__roads" aria-hidden="true">
+                  {roads.map(([a, b]) => <line key={`${a.id}-${b.id}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} />)}
+                </g>
+                {cur && reach.size > 0 && (() => {
+                  const a = placeOf(endOf(cur).at)
+                  return a ? reachIds.filter((id) => a.steps.includes(id)).map((id) => { const b = placeOf(id)!; return <line key={id} className={`cqc__reach c-${reach.get(id)!.res}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} /> }) : null
+                })()}
+                {preview && preview.length > 2 && <polyline className={`cqc__reach is-path c-${reach.get(hover!)!.res}`} points={preview.map((q) => `${q.x},${q.y}`).join(' ')} />}
+                {planPath && planPath.length > 1 && (
+                  <g className="cqc__planpath">
+                    <path className="under" d={planPath.map((q, i) => `${i ? 'L' : 'M'}${q.x} ${q.y}`).join('')} />
+                    <path d={planPath.map((q, i) => `${i ? 'L' : 'M'}${q.x} ${q.y}`).join('')} />
+                  </g>
+                )}
+
+                {/* armies on the road; the picked one last, so it draws on top */}
+                {[...onRoad].sort((r1, r2) => Number(r1.d.cid === focusCid) - Number(r2.d.cid === focusCid)).map(({ d, pts, seg, x, y }) => (
+                  <g key={d.cid} className={`cqc__rt ${focusCid === d.cid ? 'is-focus' : focusCid !== null ? 'is-dim' : ''}`} style={{ ['--c' as string]: SIDE_COLOR[side(d)] }}>
+                    <polyline className="done" points={[...pts.slice(0, seg + 1), { x, y }].map((q) => `${q.x},${q.y}`).join(' ')} />
+                    <polyline className="todo" points={[{ x, y }, ...pts.slice(seg + 1)].map((q) => `${q.x},${q.y}`).join(' ')} markerEnd={focusCid === d.cid && d.mine ? 'url(#cqc-arw)' : undefined} />
+                    <g transform={`translate(${x} ${y})`}><Army side={side(d)} tier={sizeTier(d)} atk={d.atk} /></g>
+                    <text className="cqc__eta" x={x} y={y + 46}>{fmtShort(minutesTo(d))}</text>
+                    
+                  </g>
+                ))}
+
+                {/* lands: a node, its code, and the garrison (a piece and its DEF) when someone holds it */}
+                {places.map((pl) => {
+                  const h = holderOf(pl.id), sd = h && !h.down ? side(h) : null
+                  const n = [...here(pl.id).filter((d) => d !== h), ...coming(pl.id)].filter((d) => !d.down).length
+                  const fd = h ? Math.floor(h.def * (1 + 0.1 * fortOf(pl.id))) : 0
+                  const gx = pl.seat ? -36 : -24
+                  const port = pl.hall === 0
+                  return (
+                    <g key={pl.id} className={`cqc__node ${hover === pl.id ? 'is-hover' : ''}`} transform={`translate(${pl.x} ${pl.y})`} aria-hidden="true">
+                      {pl.seat ? (
+                        <>
+                          <circle r="21" fill={CREAM} stroke={INK} strokeWidth="3" />
+                          <circle r="15" fill={sd ? SIDE_COLOR[sd] : port ? INK : '#55585e'} />
+                          <path transform="scale(.62)" d="M0 -17 5 -5 18 -5 8 3 12 16 0 8 -12 16 -8 3 -18 -5 -5 -5z" fill={CREAM} />
+                        </>
+                      ) : <circle r="7" fill={sd ? CREAM : '#1b1d20'} stroke={sd ? INK : CREAM} strokeWidth="2.4" />}
+                      <text className="cqc__code" x={pl.seat ? 26 : 12} y={pl.seat ? -18 : -13}>{nameOf(pl)}</text>
+                      {h && sd && (
+                        <>
+                          <g transform={`translate(${gx} 2)`}><ellipse rx="15" ry="6" cy="13" fill="#000" opacity=".45" /><Cube c={SIDE_COLOR[sd]} s={11} /></g>
+                          <g transform={`translate(${gx} 32)`}>
+                            <rect x={fd >= 100 ? -19 : -15} y="-11" width={fd >= 100 ? 38 : 30} height="22" rx="11" fill={CREAM} stroke={INK} strokeWidth="2" />
+                            <text className="cnt" y="0.5">{kshort(fd)}</text>
+                          </g>
+                        </>
+                      )}
+                      {h?.down && <g transform={`translate(${gx} 18)`}><rect x="-15" y="-11" width="30" height="22" rx="11" fill="#1b1d20" stroke={CREAM} strokeWidth="2" /><text className="cnt" y="0.5" style={{ fill: CREAM }}>0</text></g>}
+                      {n > 0 && (
+                        <g transform={`translate(${pl.seat ? 22 : 12} ${pl.seat ? 22 : 16})`}>
+                          <rect x="-2" y="-10" width={n > 9 ? 34 : 26} height="20" rx="10" fill="#1b1d20" stroke={CREAM} strokeWidth="1.6" />
+                          <text className="cnt" x={n > 9 ? 15 : 11} y="0.5" style={{ fill: CREAM, fontSize: 14 }}>+{n}</text>
+                        </g>
+                      )}
+                    </g>
+                  )
+                })}
+
+                {/* lands someone can take: a crosshair in the colour of who can */}
+                {places.map((pl) => {
+                  const th = threatOf(pl.id)
+                  return th && <g key={pl.id} className="cqc__threat" transform={`translate(${pl.x + (pl.seat ? 30 : -28)} ${pl.y + (pl.seat ? -30 : -26)})`}><title>{th.text}</title><Crosshair c={SIDE_COLOR[th.kind]} /></g>
+                })}
+
+                {/* while Move is on: what an attack would do one road on */}
+                {places.filter((pl) => reach.has(pl.id)).map((pl) => {
+                  const r = reach.get(pl.id)!, w = r.label.length * 9 + 18
+                  return (
+                    <g key={pl.id} className={`cqc__mv c-${r.res}`} transform={`translate(${pl.x} ${pl.y + (pl.seat ? 40 : 30)})`} aria-hidden="true">
+                      <rect x={-w / 2} y="-12" width={w} height="24" rx="3" />
+                      <text y="1">{r.label}</text>
+                    </g>
+                  )
+                })}
+
+                {/* the picked division's plan, step by step */}
+                {cur && curPlan.map((s) => {
+                  if (s.blocked || s.planet !== p) return null
+                  const q = placeOf(s.at)
+                  if (!q) return null
+                  const off = curPlan.filter((o) => o.i < s.i && o.planet === p && o.at === s.at && !o.blocked).length
+                  return (
+                    <g key={s.i} className="cqc__stepdot" transform={`translate(${q.x + 30 + off * 30} ${q.y + 30})`}>
+                      <circle r="14" />
+                      <text>{s.i + 1}</text>
+                    </g>
+                  )
+                })}
+                {/* picked division standing on a land: a ring around that land */}
+                {(() => {
+                  if (!cur || focusCid === cur.cid) return null
+                  const at = startOf(cur, now)
+                  const pl = at.planet === p ? placeOf(at.at) : undefined
+                  return pl ? <circle className="cqc__stand" cx={pl.x} cy={pl.y} r={pl.seat ? 32 : 20} /> : null
+                })()}
+                {selPlace && selPlace.planet === p && <path className="cqc__ret" transform={`translate(${selPlace.x} ${selPlace.y})`} d={selPlace.seat ? 'M-52 -36V-52H-36M36 -52H52V-36M52 36V52H36M-36 52H-52V36' : 'M-46 -30V-46H-30M30 -46H46V-30M46 30V46H30M-30 46H-46V30'} />}
+
+                {/* who holds: the picked land always, every foe's land with Players on */}
+                {places.map((pl) => {
+                  const h = holderOf(pl.id)
+                  if (!h || h.down || friend(h) || !(players || sel === pl.id)) return null
+                  return <text key={pl.id} className="cqc__who" x={pl.x + 20} y={pl.y - 34}>{h.ally ? `[${h.ally}]` : h.owner}</text>
+                })}
+
+                {/* printed plates: hall seats (Names on), and the land under the pointer or picked */}
+                {places.filter((pl) => (hover === pl.id && !reach.has(pl.id)) || (names && pl.seat && !reach.has(pl.id))).map((pl) => {
+                  const h = holderOf(pl.id), sd = h && !h.down ? side(h) : null
+                  const pt = plateOf(pl)
+                  return (
+                    <g key={pl.id} className="cqc__plate" aria-hidden="true">
+                      <rect x={pt.ax + 3} y={pt.y - 16} width={pt.w} height="50" rx="2" fill="#000" opacity=".45" />
+                      <rect x={pt.ax} y={pt.y - 19} width={pt.w} height="50" rx="2" fill={CREAM} stroke={INK} strokeWidth="2" />
+                      <rect x={pt.ax} y={pt.y - 19} width="6" height="50" fill={sd ? SIDE_COLOR[sd] : '#55585e'} />
+                      <text className="bn" x={pt.ax + pt.w / 2 + 3} y={pt.y + 5}>{pt.name}</text>
+                      <text className="bn2" x={pt.ax + pt.w / 2 + 3} y={pt.y + 24}>{pt.sub}</text>
+                    </g>
+                  )
+                })}
+
+                {/* hit areas on top: lands, then armies on the road */}
+                {places.map((pl) => {
+                  const h = holderOf(pl.id)
+                  const n = [...here(pl.id).filter((d) => d !== h), ...coming(pl.id)].filter((d) => !d.down).length
+                  return (
+                    <circle
+                      key={pl.id}
+                      className={`cqc__hit ${picking ? 'is-pick' : ''}`}
+                      cx={pl.x}
+                      cy={pl.y}
+                      r={pl.seat ? 40 : 32}
+                      role="button"
+                      tabIndex={0}
+                      aria-pressed={sel === pl.id}
+                      aria-label={`${nameOf(pl)}, ${fullNameOf(pl)}, ${SECTOR_KINDS[pl.hall].kind}${n ? `, ${n} ${n === 1 ? 'division' : 'divisions'} here` : ''}${h ? `, held by ${label(h)}` : ''}`}
+                      onClick={() => pick(pl.id)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(pl.id) } }}
+                      onMouseEnter={() => setHover(pl.id)}
+                      onMouseLeave={() => setHover((x) => (x === pl.id ? null : x))}
+                      onFocus={() => setHover(pl.id)}
+                      onBlur={() => setHover((x) => (x === pl.id ? null : x))}
+                    />
+                  )
+                })}
+                {onRoad.map(({ d, x, y }) => (
+                  <circle
+                    key={d.cid}
+                    className="cqc__hit"
+                    cx={x}
+                    cy={y - 10}
+                    r="30"
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={focusCid === d.cid}
+                    aria-label={`${label(d)} on the way to ${nameOf(placeOf(d.toSector)!)}, ${n0(d.atk)} ATK, ${fmtMin(minutesTo(d))}`}
+                    onClick={() => { if (d.mine) { if (cur?.cid === d.cid) { setSelDiv(-1); setPicking(false) } else { setSelDiv(d.cid); setTab('orders') } setFocus(null) } else setFocus((f) => (f === d.cid ? null : d.cid)) }}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); (e.currentTarget as unknown as HTMLElement).dispatchEvent(new MouseEvent('click', { bubbles: true })) } }}
+                  >
+                    <title>{`${label(d)} → ${nameOf(placeOf(d.toSector)!)} · ${n0(d.atk)} ATK · ${n0(d.def)} DEF · ${fmtMin(minutesTo(d))}`}</title>
+                  </circle>
+                ))}
+              </svg>
+            </div>
+          </div>
+
+          {/* ---- bottom right: season and view switches ---- */}
+          <div className="cqc__hud is-br">
+            <span className="cqc__chip cqc__season" title={`${season} · ${status}`}>S{String(data.season.id).padStart(2, '0')} · {notYet ? 'starts in ' : ''}{dhm(Math.max(0, notYet ? data.season.opensAt - now : data.season.endAt - now))}</span>
+            <button type="button" className={`cqc__chip cqc__tog ${names ? 'is-on' : ''}`} aria-pressed={names} title="Seat names on the board" onClick={toggleNames}>Names</button>
+            <button type="button" className={`cqc__chip cqc__tog ${players ? 'is-on' : ''}`} aria-pressed={players} title="Show who holds lands and who is on the way" onClick={togglePlayers}>Players</button>
+            <button type="button" className="cqc__chip cqc__ic" disabled={!cur && focus === null} title="Deselect all divisions" aria-label="Deselect all divisions" onClick={deselect}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.x} /></svg></button>
+            <button type="button" className="cqc__chip cqc__ic" title="Spent & earned" aria-label="Spent and earned" onClick={onSpent}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM9 10h6M9 14h6M9 18h4" /></svg></button>
+            <button type="button" className="cqc__chip cqc__ic cqc__fullbtn" aria-pressed={full} title={full ? 'Back to the site (Esc)' : 'Full screen'} aria-label={full ? 'Exit full screen' : 'Full screen'} onClick={() => setFull(!full)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={full ? 'M9 4v5H4M15 4v5h5M20 15h-5v5M4 15h5v5' : 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5'} /></svg></button>
+          </div>
+          {/* ---- bottom left: the key ---- */}
+          <div className="cqc__hud is-bl" aria-label="Key">
+            <span className="cqc__lg"><i className="me" />You</span>
+            <span className="cqc__lg"><i className="us" />Alliance</span>
+            <span className="cqc__lg"><i className="foe" />Enemy</span>
+            <span className="cqc__lg" title="A crosshair marks a land someone can take: gold you, blue your alliance, red an enemy (one of yours)"><Aim k="me" /><Aim k="us" /><Aim k="foe" />Can be taken</span>
           </div>
         </div>
 
         <aside className="cqc__dock" aria-live="polite">
-          <div className="cqc__dockin">
-            <div className="cqc__tabs" role="tablist">
-              <button type="button" role="tab" aria-selected={view === 'orders'} className={view === 'orders' ? 'is-on' : ''} onClick={() => setTab('orders')}>Orders</button>
-              <button type="button" role="tab" aria-selected={view === 'place'} className={view === 'place' ? 'is-on' : ''} onClick={() => setTab('place')}>{selPlace ? `${nameOf(selPlace)} · ${fullNameOf(selPlace)}` : 'Place'}</button>
-            </div>
-
-            {view === 'orders' && cur && (
-              <div className="cqc__tools is-top" role="toolbar" aria-label={`Add a step for the selected division`}>
-                <button type="button" className={picking ? 'is-on' : ''} title="Move: tap a place on the chart" onClick={() => setPicking(!picking)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.move} /></svg><span>{picking ? 'Tap map' : 'Move'}</span></button>
-                <button type="button" title="Route to the spaceport" onClick={() => tool('port')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={GLYPH.port} /></svg><span>Port</span></button>
-                <button type="button" title="Repair at the spaceport (Min or Full on the step)" onClick={() => tool('repair')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.repair} /></svg><span>Repair</span></button>
-                <button type="button" title="Route back to where it is now" onClick={() => tool('back')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.back} /></svg><span>Back</span></button>
-                <button type="button" title="Attack or take the place it stands on" onClick={() => tool('attack')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.attack} /></svg><span>Attack</span></button>
-                <button type="button" title="Take the place as soon as it is empty" onClick={() => tool('wait')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.wait} /></svg><span>Wait</span></button>
-              </div>
-            )}
-            {view === 'orders' && (
-              <>
-                {myDivs.length > 0 && (
-                  <div className="cqc__dfil" role="tablist" aria-label="Which divisions">
-                    {([['all', PLANETS[p].name.slice(0, 3)], ['here', selPlace ? nameOf(selPlace) : 'Here'], ['idle', 'Idle'], ['zero', '0 %']] as const).map(([k, l]) => (
-                      <button key={k} type="button" role="tab" aria-selected={dfilter === k} className={`${dfilter === k ? 'is-on' : ''} ${k === 'zero' && lists.zero.length ? 'is-warn' : ''}`} title={k === 'all' ? `Your divisions on ${PLANETS[p].name}` : k === 'here' ? 'Standing on the selected land' : k === 'idle' ? 'Doing nothing: not moving, not holding, no orders (all planets)' : 'No integrity left (all planets)'} onClick={() => setDfilter(k)}>
-                        {l}<b>{lists[k].length}</b>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {myDivs.length > 0 && !shown.length && (
-                  <p className="cqc__dnone">{dfilter === 'here' ? 'None of yours on this land.' : dfilter === 'idle' ? 'No idle divisions.' : dfilter === 'zero' ? 'None at 0 integrity.' : `None of yours on ${PLANETS[p].name}.`}</p>
-                )}
-                {shown.length > 0 && <div className="cqc__lh" aria-hidden="true"><span /><span>ATK</span><span>DEF</span><span>Integrity</span><span /><span>{dfilter === 'all' ? 'ETA' : 'Where'}</span></div>}
-                {shown.length > 0 && (
-                  <ul className="cqc__divs" aria-label="Your divisions" style={{ maxHeight: listH }}>
-                    {shown.map((d) => {
-                      const pc = (d.left / d.gauge) * 100
-                      return (
-                        <li key={d.cid}>
-                          <button type="button" className={`${cur?.cid === d.cid ? 'is-on' : ''} ${dfilter === 'all' && onSel(d) ? 'is-here' : ''}`} aria-pressed={cur?.cid === d.cid} title={`${PLANETS[startOf(d, now).planet].name} ${nameAt(startOf(d, now).planet, startOf(d, now).at)}${d.state === 2 && !arrived(d) ? ` · arrives ${hm(d.arriveAt ?? now)}` : ''}`} onClick={() => pickDiv(d)}>
-                            <span className={`cqc__sz t${sizeTier(d)} ${plans[d.cid]?.length ? 'has' : ''}`} title={`${SIZE_NAME[sizeTier(d)]} division${plans[d.cid]?.length ? ' · orders planned' : ''}`} aria-hidden="true"><i /></span>
-                            <span className="cqc__sv"><svg viewBox="0 0 24 24" aria-label="ATK"><path d={ICON.attack} /></svg>{n0(d.atk)}</span>
-                            <span className="cqc__sv"><svg viewBox="0 0 24 24" aria-label="DEF"><path d={ICON.shield} /></svg>{n0(d.def)}</span>
-                            <span className={`cqc__seg ${pc < 34 ? 'low' : pc < 67 ? 'mid' : ''}`} aria-hidden="true">{Array.from({ length: 10 }, (_, k) => <i key={k} className={k < Math.ceil(pc / 10) ? 'on' : ''} />)}</span>
-                            <span className={`cqc__dp ${d.left <= 0 ? 'z' : ''}`}>{pctOf(d.left, d.gauge)}%</span>
-                            <span className={`cqc__de ${arrived(d) ? 'is-at' : ''} ${d.state === 1 ? 'is-hold' : ''}`} title={d.state === 1 ? 'Holding this land' : undefined}>{d.state === 1 && <svg className="cqc__shd" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z" /></svg>}{!arrived(d) ? fmtMin(Math.round(((d.arriveAt ?? now) - now) / 60000)) : `${startOf(d, now).planet !== p ? `${PLANETS[startOf(d, now).planet].name.slice(0, 3)} ` : ''}${nameAt(startOf(d, now).planet, startOf(d, now).at)}`}</span>
-                          </button>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                )}
-                {shown.length > 0 && (
-                  <div className="cqc__grip" role="separator" aria-orientation="horizontal" aria-label="Resize the division list" aria-valuenow={Math.round(listH)} aria-valuemin={96} aria-valuemax={900} tabIndex={0} title="Drag to resize the list" onPointerDown={dragList} onDoubleClick={() => setListH(340)} onKeyDown={(e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setListH((h) => clampH(h + (e.key === 'ArrowDown' ? 32 : -32))) } }}><i /></div>
-                )}
-
-                {cur ? (
-                  <div className="cqc__planbox">
-                    <header className="cqc__ph">
-                      <div>
-                        <span className="cqc__kk">{cur.state === 2 ? `Arrives in ${fmtMin(Math.max(0, Math.round(((cur.arriveAt ?? now) - now) / 60000)))} · ${hm(cur.arriveAt ?? now)} at` : 'Orders for'}</span>
-                        <b>{nameAt(startOf(cur, now).planet, startOf(cur, now).at)}</b>
-                        <span className={`cqc__phsz t${sizeTier(cur)}`}><span className="cqc__sz"><i /></span><b>{n0(cur.atk)}</b> ATK <b>{n0(cur.def)}</b> DEF</span>
-                      </div>
-                      <span className="cqc__phb">
-                        <button type="button" className="cqc__desel" title="Deselect all divisions" onClick={deselect}>Deselect</button>
-                        <button type="button" className="cqc__lnk" disabled={spectating || busy || cur.state === 2} title={cur.state === 2 ? 'Not while on the way' : 'Take this division out of the season'} onClick={() => void withdraw(cur)}>Withdraw</button>
-                      </span>
-                    </header>
-                    {leaveNote && <p className="cqc__pw"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.warn} /></svg>{leaveNote}</p>}
-                    <ol className="cqc__rail">
-                      {curPlan.length ? curPlan.map((s) => {
-                        const k = s.step.k
-                        const isNow = s.i === 0 && ready(cur) && s.ok && k !== 'wait'
-                        return (
-                          <li key={s.i} className={`k-${k} ${isNow ? 'is-now' : ''} ${s.blocked ? 'is-off' : ''} ${s.fight?.result === 'loss' ? 'is-lose' : ''}`}>
-                            <span className="cqc__nd"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON[k === 'wait' ? 'wait' : k]} /></svg></span>
-                            <span className="cqc__tx">
-                              <b>{stepName(s)}</b>
-                              {!s.blocked && s.fight && <span className={`cqc__tg ${s.fight.result}`}>{OUTCOME[s.fight.result]}</span>}
-                              {!s.blocked && s.step.k === 'repair' && s.ok && (
-                                <>
-                                  <span className="cqc__seg">
-                                    <button type="button" className={(s.step as { full: boolean }).full ? '' : 'is-on'} onClick={() => setRepair(cur, s.i, false)}>Min</button>
-                                    <button type="button" className={(s.step as { full: boolean }).full ? 'is-on' : ''} onClick={() => setRepair(cur, s.i, true)}>Full</button>
-                                  </span>
-                                  <span className="cqc__mu">{formatNumber(s.nanites, s.nanites < 0.1 ? 3 : 2)} N</span>
-                                </>
-                              )}
-                              {!s.blocked && !s.ok && <span className="cqc__tg loss">{s.why}</span>}
-                            </span>
-                            <time>{s.blocked ? '' : k === 'wait' ? 'waits' : k === 'move' ? hm(s.end) : s.start <= now ? 'now' : hm(s.start)}</time>
-                            <button type="button" className="cqc__rm" aria-label={`Remove step ${s.i + 1}`} onClick={() => removeStep(cur, s.i)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.x} /></svg></button>
-                          </li>
-                        )
-                      }) : <li className="is-empty">{picking ? 'Tap a place on the chart' : 'No orders planned'}</li>}
-                    </ol>
-                    {picking && endOf(cur).at === portOf(endOf(cur).planet) && (
-                      <div className="cqc__jumps">
-                        <span>Jump · 24 h</span>
-                        {PLANETS.map((pl, i) => i !== endOf(cur).planet && (
-                          <button key={pl.key} type="button" onClick={() => { addSteps(cur, [{ k: 'move', planet: i, to: portOf(i) }]); setPicking(false) }}>{pl.name}</button>
-                        ))}
-                      </div>
-                    )}
-                    <footer className="cqc__pf">
-                      <div className="cqc__sum">
-                        {curPlan.length ? (
-                          <>
-                            <span><b>{curPlan.filter((s) => !s.blocked && s.step.k === 'move').length}</b> DEF</span>
-                            {curPlan.some((s) => !s.blocked && s.nanites > 0) && <span><b>{formatNumber(curPlan.reduce((t, s) => t + (s.blocked ? 0 : s.nanites), 0), 2)}</b> Nanites</span>}
-                            <span>{(() => { const l = curPlan[curPlan.length - 1]; return l.blocked || l.end === Infinity ? 'open end' : <>done <b>{hm(l.end)}</b></> })()}</span>
-                            <button type="button" className="cqc__lnk" onClick={() => savePlans((c) => ({ ...c, [cur.cid]: [] }))}>Clear orders</button>
-                          </>
-                        ) : <span>Add a step to start</span>}
-                      </div>
-                    </footer>
-                    {planned > 0 && (
-                      <div className="cqc__clrall">
-                        {armClear ? (
-                          <>
-                            <span>{planned === 1 ? 'Clear the orders of 1 division?' : `Clear the orders of all ${planned} divisions?`}</span>
-                            <button type="button" className="is-yes" onClick={() => { savePlans(() => ({})); setPicking(false); setArmClear(false) }}>Yes, clear all</button>
-                            <button type="button" onClick={() => setArmClear(false)}>Keep</button>
-                          </>
-                        ) : (
-                          <button type="button" onClick={() => setArmClear(true)}>Clear all orders · {planned} division{planned === 1 ? '' : 's'}</button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <p className="cqc__empty">{!account ? 'Connect a wallet to plan orders.' : selDiv === -1 && rows.length ? 'No division selected. Pick one in the list or on the map.' : `No division of yours on ${PLANETS[p].name}.`}</p>
-                )}
-
-                {account && open && free.length > 0 && (
-                  <details className="cqc__enrolbox" open={!rows.length}>
-                    <summary>Enrol on {PLANETS[p].name} · {free.length} free · 10 DEF each</summary>
-                    <ul className="cqc__enrol">
-                      {free.map((d) => (
-                        <li key={d.id}>
-                          <label>
-                            <input type="checkbox" checked={enrolPick.has(d.id)} onChange={() => setEnrolPick((s0) => { const x = new Set(s0); if (x.has(d.id)) x.delete(d.id); else x.add(d.id); return x })} />
-                            <span className="cqc__sv"><svg viewBox="0 0 24 24" aria-label="ATK"><path d={ICON.attack} /></svg>{n0(d.atk)}</span>
-                            <span className="cqc__sv"><svg viewBox="0 0 24 24" aria-label="DEF"><path d={ICON.shield} /></svg>{n0(d.def)}</span>
-                          </label>
-                        </li>
-                      ))}
-                    </ul>
-                    <button type="button" className="cqc__go" disabled={!!enrolWhy || !enrolList.length || busy} title={enrolWhy || undefined} onClick={() => void enrol()}>
-                      {busy && pending === 'conq-enroll' ? 'Signing…' : enrolList.length ? `Enrol ${enrolList.length} · ${enrolCost} DEF` : 'Pick divisions to enrol'}
-                    </button>
-                    {enrolWhy && <p className="cqc__plan bad">{enrolWhy}</p>}
-                  </details>
-                )}
-              </>
-            )}
-
-            {view === 'place' && selPlace && (() => {
-              const pr = pay(selPlace)
-              return (
-                <div className="cqc__placebox">
-                  <span className="cqc__kicker" style={{ ['--k' as string]: `var(--k-${KIND[selPlace.hall]})` }}>{SECTOR_KINDS[selPlace.hall].kind}{selPlace.seat && selPlace.hall ? ' · seat' : ''}</span>
-                  <dl className="cqc__facts">
-                    {pr && <><dt>Per payout</dt><dd>{formatNumber(pr.amount, pr.amount < 1 ? 4 : 2)} {TOKEN_NAME[pr.tok]} · {selPlace.shares * data.ptsShare} pts</dd></>}
-                    {selPlace.cap > 0 && <><dt>Max cards</dt><dd>{selPlace.cap}</dd></>}
-                    {selHolder && <><dt>Supply</dt><dd className={linked(selPlace.id) ? 'ok' : 'bad'}>{linked(selPlace.id) ? 'Linked: pays' : 'Cut off: pays nothing'}</dd></>}
-                    {(fortOf(selPlace.id) > 0 || selHolder?.mine) && selPlace.hall > 0 && (
-                      <>
-                        <dt>Fort</dt>
-                        <dd>
-                          {fortOf(selPlace.id) ? `Level ${fortOf(selPlace.id)} · +${fortOf(selPlace.id) * 10} % DEF` : 'None'}
-                          {selHolder?.mine && fortOf(selPlace.id) < 5 && (
-                            <button type="button" className="cqc__inline" disabled={spectating || busy || (balance?.def ?? 0) < 15} title={spectating ? 'Read-only: not your account' : (balance?.def ?? 0) < 15 ? 'Needs 15 DEF in the in-game balance' : undefined} onClick={() => void fortify(selPlace.id)}>
-                              Raise · 15 DEF
-                            </button>
-                          )}
-                        </dd>
-                      </>
-                    )}
-                  </dl>
-                  {groups.every(([, l]) => !l.length) ? (
-                    <p className="cqc__empty">{selPlace.hall === 0 ? 'Nobody at the spaceport.' : 'Nobody here, nobody on the way.'}</p>
-                  ) : (
-                    groups.filter(([, l]) => l.length).map(([g, l]) => (
-                      <div key={g} className="cqc__grp">
-                        <span className="cqc__kicker">{g} · {l.length}</span>
-                        <ul>
-                          {l.map((d) => (
-                            <li key={d.cid} className={d.mine ? 'is-me' : ''}>
-                              {d.mine && <button type="button" className="cqc__rowbtn" aria-label="Give this division orders" title="Give orders" onClick={() => { const m = myDivs.find((x) => x.cid === d.cid); if (m) { setDfilter(onSel(m) ? 'here' : 'all'); pickDiv(m) } }} />}
-                              <span className="cqc__dot" style={{ background: SIDE_COLOR[side(d)] }} />
-                              <span className="cqc__who">
-                                <b style={{ color: d.mine ? SIDE_COLOR.me : undefined }}>{label(d)}</b>
-                                <small>
-                                  {n0(d.atk)} ATK · {n0(g === 'Holding' ? Math.floor(d.def * (1 + 0.1 * fortOf(d.sector))) : d.def)} DEF
-                                  {d.moving ? ` · arrives in ${fmtMin(minutesTo(d))}` : ''}
-                                </small>
-                              </span>
-                              <span className={`cqc__int ${d.pct < 34 ? 'low' : d.pct < 67 ? 'mid' : ''}`} title="Integrity">{d.pct}%</span>
-                              {g === 'Holding' && !isFriend(d.owner) && (() => {
-                                const ho = { cid: d.cid, owner: d.owner, team: d.ally || d.owner, atk: d.atk, def: d.def, fort: fortOf(d.sector), left: d.left }
-                                const n = attackNeeds(ho)
-                                const one = n.beat === n.ko
-                                const mineAt = cur ? (cur.atk >= n.ko ? 'ko' : cur.atk >= n.beat ? 'w' : 'lo') : null
-                                const run = cur ? attackRun({ atk: cur.atk, def: cur.def, left: cur.left }, ho) : null
-                                const you = cur && run && (
-                                  <span className="cqc__yours">
-                                    ▲ Your {n0(cur.atk)} ATK: {run.stuck ? 'cannot hurt them' : run.out ? `runs out after ${run.done} attack${run.done === 1 ? '' : 's'}, they keep ${Math.ceil((run.theirs / Math.max(1, d.gauge)) * 100)} %` : run.n === 1 ? (run.ko ? 'takes it in one attack, them at 0 %' : 'takes it in one attack') : `takes it after ${run.n} attacks${run.ko ? ', them at 0 %' : ''} (you lose ${n0(run.lost)} integrity)`}
-                                  </span>
-                                )
-                                return (
-                                  <ol className="cqc__ladder" aria-label="ATK you need">
-                                    {n.beat > 10 && (
-                                      <li className={`lo ${mineAt === 'lo' ? 'is-you' : ''}`}>
-                                        <span className="num">&lt;{n0(n.beat)}<small>ATK</small></span>
-                                        <span className="tx"><b>Wears them down</b>Takes some integrity each time; several attacks can still win.{mineAt === 'lo' && you}</span>
-                                      </li>
-                                    )}
-                                    {!one && (
-                                      <li className={`w ${mineAt === 'w' ? 'is-you' : ''}`}>
-                                        <span className="num">{n0(n.beat)}+<small>ATK</small></span>
-                                        <span className="tx"><b>Takes it</b>They drop out with integrity left.{mineAt === 'w' && you}</span>
-                                      </li>
-                                    )}
-                                    <li className={`ko ${mineAt === 'ko' ? 'is-you' : ''}`}>
-                                      <span className="num">{n0(n.ko)}+<small>ATK</small></span>
-                                      <span className="tx"><b>Takes it · 0 %</b>{d.pct < 100 ? `They are at ${d.pct} %, so it takes less.` : 'They are out of the fight.'}{mineAt === 'ko' && you}</span>
-                                    </li>
-                                  </ol>
-                                )
-                              })()}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )
-            })()}
+          <div className="cqc__tabs" role="tablist">
+            <button type="button" role="tab" aria-selected={view === 'orders'} className={view === 'orders' ? 'is-on' : ''} onClick={() => setTab('orders')}>Orders</button>
+            <button type="button" role="tab" aria-selected={view === 'incoming'} className={view === 'incoming' ? 'is-on' : ''} onClick={() => setTab('incoming')}>Incoming{incoming.length > 0 && <b className="cqc__inc">{incoming.length}</b>}</button>
           </div>
-        </aside>
-        {rows.length > 0 && (() => {
-          const T0 = now - 30 * 60000, T1 = now + 24 * 3600000, X = (v: number) => ((Math.min(Math.max(v, T0), T1) - T0) / (T1 - T0)) * 100
-          const ticks: number[] = []
-          for (let v = tickAfter(T0); v < T1; v += (24 / PAYOUT_HOURS_UTC.length) * 3600000) ticks.push(v)
-          return (
-            <details className="cqc__tl">
-              <summary>Timeline</summary>
-              <div className="cqc__scrollx">
-                <div className="cqc__lanes">
-                  {rows.map((d) => {
-                    const sc = sched.get(d.cid) ?? []
+
+          {view === 'incoming' && (
+            <div className="cqc__incoming">
+              {incoming.length ? (
+                <ul>
+                  {incoming.map(({ d, h, r }) => (
+                    <li key={d.cid}>
+                      <button type="button" className={focusCid === d.cid ? 'is-on' : ''} onClick={() => { setSel(d.toSector); setFocus(d.cid) }}>
+                        <Tally t={sizeTier(d)} />
+                        <span className="cqc__inw"><b>{d.ally ? `[${d.ally}]` : d.owner}</b><small>{n0(d.atk)} ATK → {nameOf(placeOf(d.toSector)!)} · {h.mine ? 'yours' : `[${h.ally}]`}</small></span>
+                        <span className={`cqc__vs ${Number.isFinite(r.n) ? (r.ko ? 'ko' : 'w') : 'safe'}`}>{Number.isFinite(r.n) ? (r.n === 1 ? (r.ko ? 'K.O.' : 'Takes') : `Takes in ${r.n}`) : 'Holds'}</span>
+                        <span className="cqc__ineta">{fmtShort(minutesTo(d))}<small>{hm(d.arriveAt ?? now)}</small></span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="cqc__empty">Nothing on the way to your lands or your alliance's on {PLANETS[p].name}.</p>}
+            </div>
+          )}
+
+          {view === 'orders' && (
+            <>
+              {cur && (
+                <div className="cqc__tools" role="toolbar" aria-label="Add a step for the selected division">
+                  <button type="button" className={picking ? 'is-on' : ''} title="Move: tap a land on the board" onClick={() => setPicking(!picking)}><svg viewBox="0 0 24 24" aria-hidden="true"><path className="g2" d={TOOL_FILL.move} /><path d={TOOL.move} /></svg><span>Move</span></button>
+                  {(['port', 'repair', 'back', 'attack', 'wait'] as const).map((k) => (
+                    <button key={k} type="button" title={{ port: 'Route to the spaceport', repair: 'Repair at the spaceport (Min or Full on the step)', back: 'Route back to where it is now', attack: 'Attack or take the land it stands on', wait: 'Take the land as soon as it is empty' }[k]} onClick={() => tool(k)}>
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path className="g2" d={TOOL_FILL[k]} /><path d={TOOL[k]} /></svg>
+                      <span>{k}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {myDivs.length > 0 && (
+                <div className="cqc__filt" role="tablist" aria-label="Which divisions">
+                  {([['all', 'All'], ['here', 'Here'], ['idle', 'Idle'], ['zero', 'Broken']] as const).map(([k, l]) => (
+                    <button key={k} type="button" role="tab" aria-selected={dfilter === k} className={`${dfilter === k ? 'is-on' : ''} ${k === 'zero' && lists.zero.length ? 'is-warn' : ''}`} title={k === 'all' ? `Your divisions on ${PLANETS[p].name}` : k === 'here' ? `Standing on ${selPlace ? nameOf(selPlace) : 'the picked land'}` : k === 'idle' ? 'Doing nothing: not moving, not holding, no orders (all planets)' : 'No integrity left (all planets)'} onClick={() => setDfilter(k)}>
+                      {l}<b>{lists[k].length}</b>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {myDivs.length > 0 && !shown.length && (
+                <p className="cqc__empty">{dfilter === 'here' ? 'None of yours on this land.' : dfilter === 'idle' ? 'No idle divisions.' : dfilter === 'zero' ? 'None at 0 integrity.' : `None of yours on ${PLANETS[p].name}.`}</p>
+              )}
+              {shown.length > 0 && (
+                <div className="cqc__lh" aria-hidden="true"><span /><span>ATK</span><span>DEF</span><span>Integrity</span><span title={selNeeds ? `What each one does attacking ${selPlace ? nameOf(selPlace) : ''}` : 'Pick an enemy land to compare'}>{selNeeds && selPlace ? `vs ${nameOf(selPlace)}` : 'vs —'}</span><span>Where</span></div>
+              )}
+              {shown.length > 0 && (
+                <ul className="cqc__list" aria-label="Your divisions" style={{ maxHeight: listH }}>
+                  {shown.map((d) => {
+                    const pc = (d.left / d.gauge) * 100
+                    const t = sizeTier(d), v = vsOf(d), wh = where(d)
                     return (
-                      <div key={d.cid} className="cqc__lane">
-                        <b>{kshort(d.atk)} / {kshort(d.def)}</b>
-                        <div className="cqc__track">
-                          {d.state === 2 && <span className="cqc__blk mv" style={{ left: `${X(now)}%`, width: `${X(d.arriveAt ?? now) - X(now)}%` }}>→ {nameAt(d.toPlanet, d.toSector)}</span>}
-                          {sc.filter((s) => !s.blocked).map((s) => s.step.k === 'wait'
-                            ? <span key={s.i} className="cqc__blk wt" style={{ left: `${X(s.start)}%`, right: 0 }}>waits</span>
-                            : <span key={s.i} className={`cqc__blk ${s.step.k === 'move' ? 'mv' : s.step.k === 'repair' ? 'rp' : s.fight && (s.fight.result === 'loss' || s.fight.result === 'draw') ? 'tk lose' : 'tk'}`} style={{ left: `${X(s.start)}%`, width: `${Math.max(1.4, X(s.end) - X(s.start))}%` }} title={stepName(s)}>{s.step.k === 'move' ? `→ ${nameAt(s.planet, s.at)}` : ''}</span>)}
-                        </div>
-                      </div>
+                      <li key={d.cid}>
+                        <button type="button" className={`cqc__row t${t} ${cur?.cid === d.cid ? 'is-on' : ''} ${dfilter === 'all' && onSel(d) ? 'is-here' : ''}`} aria-pressed={cur?.cid === d.cid} title={`${SIZE_NAME[t]} division · ${PLANETS[startOf(d, now).planet].name} ${nameAt(startOf(d, now).planet, startOf(d, now).at)}${d.state === 2 && !arrived(d) ? ` · arrives ${hm(d.arriveAt ?? now)}` : ''}${plans[d.cid]?.length ? ' · orders planned' : ''}`} onClick={() => pickDiv(d)}>
+                          <Tally t={t} />
+                          <span className="a">{n0(d.atk)}</span>
+                          <span className="d">{n0(d.def)}</span>
+                          <span className={`cqc__ig ${pc < 34 ? 'low' : pc < 67 ? 'mid' : ''}`}>
+                            <span className="cqc__bar" aria-hidden="true">{Array.from({ length: 10 }, (_, k) => <i key={k} className={k < Math.ceil(pc / 10) ? 'o' : ''} />)}</span>
+                            <em className={d.left <= 0 ? 'z' : ''}>{pctOf(d.left, d.gauge)}%</em>
+                          </span>
+                          <span>{v && <span className={`cqc__vs ${v}`}>{VS[v]}</span>}</span>
+                          <span className={`cqc__w ${wh.cls}`}>{wh.cls === 'hold' && <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.shield} /></svg>}{wh.text}</span>
+                        </button>
+                      </li>
                     )
                   })}
-                  <div className="cqc__marks">
-                    {ticks.map((v) => <span key={v} className="cqc__tick" style={{ left: `${X(v)}%` }}><span>{hm(v)}</span></span>)}
-                    <span className="cqc__nowl" style={{ left: `${X(now)}%` }}><span>now</span></span>
-                  </div>
+                </ul>
+              )}
+              {shown.length > 0 && (
+                <div className="cqc__grip" role="separator" aria-orientation="horizontal" aria-label="Resize the division list" aria-valuenow={Math.round(listH)} aria-valuemin={96} aria-valuemax={900} tabIndex={0} title="Drag to resize the list" onPointerDown={dragList} onDoubleClick={() => setListH(340)} onKeyDown={(e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setListH((h) => clampH(h + (e.key === 'ArrowDown' ? 32 : -32))) } }}><i /></div>
+              )}
+
+              {cur ? (
+                <div className="cqc__plan">
+                  <header className="cqc__ph">
+                    <div className="cqc__phl">
+                      <span className="cqc__k">{cur.state === 2 && !arrived(cur) ? `On the way · arrives ${hm(cur.arriveAt ?? now)} at ${nameAt(startOf(cur, now).planet, startOf(cur, now).at)}` : `Selected · at ${nameAt(startOf(cur, now).planet, startOf(cur, now).at)}`}</span>
+                      <h3><Tally t={sizeTier(cur)} />{n0(cur.atk)} <small>ATK</small> · {n0(cur.def)} <small>DEF</small></h3>
+                    </div>
+                    <span className="cqc__phb">
+                      <button type="button" className="cqc__btn" title="Deselect all divisions" onClick={deselect}>Deselect</button>
+                      <button type="button" className="cqc__btn is-warn" disabled={spectating || busy || cur.state === 2} title={cur.state === 2 ? 'Not while on the way' : 'Take this division out of the season'} onClick={() => void withdraw(cur)}>Withdraw</button>
+                    </span>
+                  </header>
+                  {leaveNote && <p className="cqc__pw"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.warn} /></svg>{leaveNote}</p>}
+                  <ol className="cqc__steps">
+                    {curPlan.length ? curPlan.map((s) => {
+                      const k = s.step.k
+                      const isNow = s.i === 0 && ready(cur) && s.ok && k !== 'wait'
+                      const ln = stepLine(s)
+                      return (
+                        <li key={s.i} className={`k-${k} ${isNow ? 'is-now' : ''} ${s.blocked ? 'is-off' : ''}`}>
+                          <span className="i">{s.i + 1}</span>
+                          <span className="tx">
+                            {ln.verb}{ln.what && <> <b>{ln.what}</b></>}
+                            <small>{s.blocked ? 'does not run' : ln.sub}</small>
+                          </span>
+                          <span className="cqc__sr">
+                            {!s.blocked && s.fight && <span className={`cqc__tag ${s.fight.result}`}>{FIGHT[s.fight.result] ?? OUTCOME[s.fight.result]}</span>}
+                            {!s.blocked && s.step.k === 'repair' && s.ok && (
+                              <span className="cqc__seg2">
+                                <button type="button" className={(s.step as { full: boolean }).full ? '' : 'is-on'} onClick={() => setRepair(cur, s.i, false)}>Min</button>
+                                <button type="button" className={(s.step as { full: boolean }).full ? 'is-on' : ''} onClick={() => setRepair(cur, s.i, true)}>Full</button>
+                              </span>
+                            )}
+                            {!s.blocked && !s.ok && <span className="cqc__tag loss">{s.why}</span>}
+                            <button type="button" className="cqc__rm" aria-label={`Remove step ${s.i + 1}`} title="Remove this step" onClick={() => removeStep(cur, s.i)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.x} /></svg></button>
+                          </span>
+                        </li>
+                      )
+                    }) : <li className="is-empty">{picking ? 'Tap a land on the board' : 'No orders planned'}</li>}
+                  </ol>
+                  {picking && endOf(cur).at === portOf(endOf(cur).planet) && (
+                    <div className="cqc__jumps">
+                      <span>Jump · 24 h</span>
+                      {PLANETS.map((pl, i) => i !== endOf(cur).planet && (
+                        <button key={pl.key} type="button" className="cqc__btn is-sm" onClick={() => { addSteps(cur, [{ k: 'move', planet: i, to: portOf(i) }]); setPicking(false) }}>{pl.name}</button>
+                      ))}
+                    </div>
+                  )}
+                  {curPlan.length > 0 && (
+                    <div className="cqc__sum">
+                      <span><b>{curPlan.filter((s) => !s.blocked && s.step.k === 'move').length}</b> DEF</span>
+                      {curPlan.some((s) => !s.blocked && s.nanites > 0) && <span><b>{formatNumber(curPlan.reduce((t, s) => t + (s.blocked ? 0 : s.nanites), 0), 2)}</b> Nanites</span>}
+                      <span>{(() => { const l = curPlan[curPlan.length - 1]; return l.blocked || l.end === Infinity ? 'open end' : <>done <b>{hm(l.end)}</b></> })()}</span>
+                      <button type="button" className="cqc__lnk" onClick={() => savePlans((c) => ({ ...c, [cur.cid]: [] }))}>Clear</button>
+                    </div>
+                  )}
+                  {planned > 0 && (
+                    <div className="cqc__clrall">
+                      {armClear ? (
+                        <>
+                          <span>{planned === 1 ? 'Clear the orders of 1 division?' : `Clear the orders of all ${planned} divisions?`}</span>
+                          <button type="button" className="cqc__btn is-warn is-sm" onClick={() => { savePlans(() => ({})); setPicking(false); setArmClear(false) }}>Yes, clear all</button>
+                          <button type="button" className="cqc__btn is-sm" onClick={() => setArmClear(false)}>Keep</button>
+                        </>
+                      ) : (
+                        <button type="button" className="cqc__lnk" onClick={() => setArmClear(true)}>Clear all orders</button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="cqc__empty">{!account ? 'Connect a wallet to plan orders.' : selDiv === -1 && rows.length ? 'No division selected. Pick one in the list or on the board.' : `No division of yours on ${PLANETS[p].name}.`}</p>
+              )}
+
+              {landCard}
+
+              {account && open && free.length > 0 && (
+                <details className="cqc__enrol" open={!rows.length}>
+                  <summary>Enrol on {PLANETS[p].name} · {free.length} free · 10 DEF each</summary>
+                  <ul>
+                    {free.map((d) => (
+                      <li key={d.id}>
+                        <label>
+                          <input type="checkbox" checked={enrolPick.has(d.id)} onChange={() => setEnrolPick((s0) => { const x = new Set(s0); if (x.has(d.id)) x.delete(d.id); else x.add(d.id); return x })} />
+                          <span>{n0(d.atk)} <small>ATK</small></span>
+                          <span>{n0(d.def)} <small>DEF</small></span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                  <button type="button" className="cqc__exec is-wide" disabled={!!enrolWhy || !enrolList.length || busy} title={enrolWhy || undefined} onClick={() => void enrol()}>
+                    {busy && pending === 'conq-enroll' ? 'Signing…' : enrolList.length ? `Enrol ${enrolList.length} · ${enrolCost} DEF` : 'Pick divisions to enrol'}
+                  </button>
+                  {enrolWhy && <p className="cqc__bad">{enrolWhy}</p>}
+                </details>
+              )}
+
+            </>
+          )}
+        </aside>
+      </div>
+
+      {rows.length > 0 && (() => {
+        const T0 = now - 30 * 60000, T1 = now + 24 * 3600000, X = (v: number) => ((Math.min(Math.max(v, T0), T1) - T0) / (T1 - T0)) * 100
+        const ticks: number[] = []
+        for (let v = tickAfter(T0); v < T1; v += (24 / PAYOUT_HOURS_UTC.length) * 3600000) ticks.push(v)
+        return (
+          <details className="cqc__tl">
+            <summary>Timeline</summary>
+            <div className="cqc__scrollx">
+              <div className="cqc__lanes">
+                {rows.map((d) => {
+                  const sc = sched.get(d.cid) ?? []
+                  return (
+                    <div key={d.cid} className="cqc__lane">
+                      <b>{kshort(d.atk)} / {kshort(d.def)}</b>
+                      <div className="cqc__track">
+                        {d.state === 2 && <span className="cqc__blk mv" style={{ left: `${X(now)}%`, width: `${X(d.arriveAt ?? now) - X(now)}%` }}>→ {nameAt(d.toPlanet, d.toSector)}</span>}
+                        {sc.filter((s) => !s.blocked).map((s) => s.step.k === 'wait'
+                          ? <span key={s.i} className="cqc__blk wt" style={{ left: `${X(s.start)}%`, right: 0 }}>waits</span>
+                          : <span key={s.i} className={`cqc__blk ${s.step.k === 'move' ? 'mv' : s.step.k === 'repair' ? 'rp' : s.fight && (s.fight.result === 'loss' || s.fight.result === 'draw') ? 'tk lose' : 'tk'}`} style={{ left: `${X(s.start)}%`, width: `${Math.max(1.4, X(s.end) - X(s.start))}%` }} title={stepName(s)}>{s.step.k === 'move' ? `→ ${nameAt(s.planet, s.at)}` : ''}</span>)}
+                      </div>
+                    </div>
+                  )
+                })}
+                <div className="cqc__marks">
+                  {ticks.map((v) => <span key={v} className="cqc__tick" style={{ left: `${X(v)}%` }}><span>{hm(v)}</span></span>)}
+                  <span className="cqc__nowl" style={{ left: `${X(now)}%` }}><span>now</span></span>
                 </div>
               </div>
-            </details>
-          )
-        })()}
-      </div>
+            </div>
+          </details>
+        )
+      })()}
     </section>
   )
 }
