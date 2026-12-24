@@ -109,6 +109,8 @@ export interface CqDivision {
   toPlanet: number
   toSector: number
   arriveAt: number | null
+  /** When its fight is due to be resolved (ms), null when it has none. */
+  resolveAt: number | null
 }
 export interface CqAlliance {
   id: number
@@ -149,7 +151,7 @@ async function fetchConquest(): Promise<Conquest | null> {
   const places: CqPlace[] = placeRows.map((p) => ({ planet: Number(p.continent), id: Number(p.id), hall: Number(p.hall), seat: !!Number(p.seat), shares: Number(p.shares), cap: Number(p.max_cards), x: Number(p.x), y: Number(p.y), steps: p.steps.map(Number) }))
   const divs = divisions.map((d) => ({
     cid: Number(d.cid), owner: String(d.owner), id: Number(d.division_id), atk: Number(d.atk), def: Number(d.def), move: Number(d.move), cards: Number(d.cards),
-    state: Number(d.state), planet: Number(d.continent), sector: Number(d.sector), toPlanet: Number(d.to_continent), toSector: Number(d.to_sector), arriveAt: t(String(d.arrive_at))
+    state: Number(d.state), planet: Number(d.continent), sector: Number(d.sector), toPlanet: Number(d.to_continent), toSector: Number(d.to_sector), arriveAt: t(String(d.arrive_at)), resolveAt: d.resolve_at ? t(String(d.resolve_at)) : null
   }))
   // Share values: one per token, or one per token and planet on the 40-place seasons (planet-major).
   const shares = s.share_value.map(asset)

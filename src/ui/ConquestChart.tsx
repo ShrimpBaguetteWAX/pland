@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { conqArrive, conqAttack, conqClaim, conqEnroll, conqFortify, conqMove, conqRepair, conqWithdraw } from '@/chain/actions/conq'
+import { conqArrive, conqResolve, conqAttack, conqClaim, conqEnroll, conqFortify, conqMove, conqRepair, conqWithdraw } from '@/chain/actions/conq'
 import { PAYOUT_HOURS_UTC, PLANETS, SECTOR_KINDS, useConquestMe, useConquestWear, type Conquest as CqData, type CqDivision, type CqPlace } from '@/data/conquest'
 import { useArmy, useGameBalance } from '@/data/game'
 import { queryClient } from '@/data/queryClient'
@@ -146,7 +146,8 @@ const Crosshair = ({ c }: { c: string }) => (
 const Aim = ({ k }: { k: string }) => (
   <svg viewBox="0 0 24 24" className={`cqc__aim a-${k}`} aria-hidden="true"><circle cx="12" cy="12" r="6.5" /><path d="M12 2v5M12 17v5M2 12h5M17 12h5" /></svg>
 )
-const Tally = ({ t }: { t: number }) => <span className="cqc__tly" aria-hidden="true">{Array.from({ length: t + 1 }, (_, i) => <i key={i} />)}</span>
+/** How many mercenaries (cards) a division has. */
+const Mercs = ({ n }: { n: number }) => <span className="cqc__mc" title={`${n} mercenaries`}>{n}</span>
 
 function useNow(ms: number) {
   const [now, setNow] = useState(Date.now())
@@ -417,6 +418,12 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     if (await run((a, pm) => [conqClaim(a, pm, sid)], 'Season rewards claimed', 'conq-claim')) refresh()
   }
   const owed = Object.entries(me?.claimable ?? {}).filter(([, v]) => v > 0)
+  /** Fights of yours or your alliance's whose time has come but that the chain has not resolved yet. */
+  const toResolve = data.divisions.filter((d) => d.resolveAt !== null && d.resolveAt <= now && (d.owner === account || (!!myAlly && allyOf.get(d.owner) === myAlly)))
+  async function resolveFights() {
+    if (spectating || !toResolve.length) return
+    if (await run((a, pm) => toResolve.map((d) => conqResolve(a, pm, sid, d.cid)), toResolve.length === 1 ? 'Battle resolved' : `${toResolve.length} battles resolved`, 'conq-resolve')) refresh()
+  }
 
   const [plans, savePlans] = usePlans(account, sid)
   /** Divisions with at least one planned step (for "Clear all orders"). */
@@ -734,11 +741,11 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     if (e.planet === st.planet && e.at !== st.at) return { cls: '', text: `${at}→${nameAt(e.planet, e.at)}` }
     return { cls: d.state === 1 ? 'hold' : '', text: at }
   }
-  const plateOf = (pl: CqPlace) => {
+  const plateOf = (pl: CqPlace, full = false) => {
     const fixed = p === 4 && pl.seat ? PLATE_AT[pl.hall] : null
     const [dx, dy, a] = fixed ?? (pl.seat ? (pl.y < 190 ? [0, 78, 'middle'] : [0, -62, 'middle']) : (pl.y > 900 ? [0, -52, 'middle'] : [0, 60, 'middle']))
     const name = fullNameOf(pl), pr = pay(pl)
-    const sub = `${SECTOR_KINDS[pl.hall].kind.replace(/ [AM]\d$/, '')}${pr ? ` · ${formatNumber(pr.amount, pr.amount < 1 ? 3 : 2)} ${TOKEN_NAME[pr.tok]}` : ''}`
+    const sub = `${SECTOR_KINDS[pl.hall].kind.replace(/ [AM]\d$/, '')}${pr ? ` · ${formatNumber(pr.amount, pr.amount < 1 ? 3 : 2)} ${TOKEN_NAME[pr.tok]}` : ''}${full && pl.cap > 0 ? ` · max ${pl.cap} cards` : ''}`
     const w = Math.max(name.length * 15 + 30, sub.length * 8.2 + 24)
     const x = pl.x + dx, y = pl.y + dy - 8, ax = a === 'start' ? x : x - w / 2
     return { name, sub, w, ax, y }
@@ -871,8 +878,14 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
           </div>
 
           {/* ---- top right: send what is due ---- */}
-          {account && (myDivs.length > 0 || owed.length > 0) && (
+          {account && (myDivs.length > 0 || owed.length > 0 || toResolve.length > 0) && (
             <div className="cqc__hud is-tr">
+              {toResolve.length > 0 && (
+                <button type="button" className="cqc__exec is-claim is-fight" disabled={spectating || busy} title={spectating ? 'Read-only: not your account' : 'The battle is due: settle it on chain now'} onClick={() => void resolveFights()}>
+                  {busy && pending === 'conq-resolve' ? 'Signing…' : toResolve.length === 1 ? 'Resolve battle' : `Resolve ${toResolve.length} battles`}
+                  <small>{toResolve.map((d) => nameAt(d.planet, d.sector)).join(' · ')}</small>
+                </button>
+              )}
               {owed.length > 0 && (
                 <button type="button" className="cqc__exec is-claim" disabled={spectating || busy} title={spectating ? 'Read-only: not your account' : undefined} onClick={() => void claim()}>
                   Claim<small>{owed.map(([k, v]) => `${formatNumber(v, 2)} ${TOKEN_NAME[k] ?? k}`).join(' + ')}</small>
@@ -882,6 +895,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                 <>
                   <button type="button" className="cqc__exec" disabled={!due.length || busy || !!execWhy} title={execWhy || (sends.length ? `${needDef} DEF${needNan ? ` · ${formatNumber(needNan, needNan < 0.1 ? 3 : 2)} Nanites` : ''}` : undefined)} onClick={() => void execute()}>
                     {busy && pending === 'conq-plan' ? 'Signing…' : sends.length ? `Execute ${sends.length}` : due.length ? 'Update plans' : 'Nothing due'}
+                    {sends.length > 0 && !(busy && pending === 'conq-plan') && <small>{needDef || needNan ? [needDef ? `${needDef} DEF` : '', needNan ? `${formatNumber(needNan, needNan < 0.1 ? 3 : 2)} Nanites` : ''].filter(Boolean).join(' + ') : 'Free'}</small>}
                   </button>
                   <span className="cqc__chip cqc__clock" title={watching > 0 ? `${watching} waiting to take a land` : 'Next order due'}>
                     <small>Next</small>
@@ -898,7 +912,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
             const v = vsOf(cur)
             return (
               <div className="cqc__arm">
-                <span className="cqc__armd"><Tally t={sizeTier(cur)} /><b>{n0(cur.atk)}</b><small>ATK</small><em>{nameAt(startOf(cur, now).planet, startOf(cur, now).at)}</em></span>
+                <span className="cqc__armd"><Mercs n={cur.cards} /><b>{n0(cur.atk)}</b><small>ATK</small><em>{nameAt(startOf(cur, now).planet, startOf(cur, now).at)}</em></span>
                 {v && selPlace && !picking && <span className={`cqc__vs ${v}`}>{VS[v]} {nameOf(selPlace)}</span>}
                 <button type="button" className={picking ? 'cqc__btn is-on' : 'cqc__btn'} onClick={() => setPicking(!picking)}>{picking ? 'Tap a land ×' : 'Move'}</button>
               </div>
@@ -1024,7 +1038,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                 {/* printed plates: hall seats (Names on), and the land under the pointer or picked */}
                 {places.filter((pl) => (hover === pl.id && !reach.has(pl.id)) || (names && pl.seat && !reach.has(pl.id))).map((pl) => {
                   const h = holderOf(pl.id), sd = h && !h.down ? side(h) : null
-                  const pt = plateOf(pl)
+                  const pt = plateOf(pl, hover === pl.id)
                   return (
                     <g key={pl.id} className="cqc__plate" aria-hidden="true">
                       <rect x={pt.ax + 3} y={pt.y - 16} width={pt.w} height="50" rx="2" fill="#000" opacity=".45" />
@@ -1112,7 +1126,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   {incoming.map(({ d, h, r }) => (
                     <li key={d.cid}>
                       <button type="button" className={focusCid === d.cid ? 'is-on' : ''} onClick={() => { setSel(d.toSector); setFocus(d.cid) }}>
-                        <Tally t={sizeTier(d)} />
+                        <Mercs n={d.cards} />
                         <span className="cqc__inw"><b>{d.ally ? `[${d.ally}]` : d.owner}</b><small>{n0(d.atk)} ATK → {nameOf(placeOf(d.toSector)!)} · {h.mine ? 'yours' : `[${h.ally}]`}</small></span>
                         <span className={`cqc__vs ${Number.isFinite(r.n) ? (r.ko ? 'ko' : 'w') : 'safe'}`}>{Number.isFinite(r.n) ? (r.n === 1 ? (r.ko ? 'K.O.' : 'Takes') : `Takes in ${r.n}`) : 'Holds'}</span>
                         <span className="cqc__ineta">{fmtShort(minutesTo(d))}<small>{hm(d.arriveAt ?? now)}</small></span>
@@ -1150,7 +1164,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                 <p className="cqc__empty">{dfilter === 'here' ? 'None of yours on this land.' : dfilter === 'idle' ? 'No idle divisions.' : dfilter === 'zero' ? 'None at 0 integrity.' : `None of yours on ${PLANETS[p].name}.`}</p>
               )}
               {shown.length > 0 && (
-                <div className="cqc__lh" aria-hidden="true"><span /><span>ATK</span><span>DEF</span><span>Integrity</span><span title={selNeeds ? `What each one does attacking ${selPlace ? nameOf(selPlace) : ''}` : 'Pick an enemy land to compare'}>{selNeeds && selPlace ? `vs ${nameOf(selPlace)}` : 'vs —'}</span><span>Where</span></div>
+                <div className="cqc__lh" aria-hidden="true"><span title="Mercenaries">Mer</span><span>ATK</span><span>DEF</span><span>Integrity</span><span title={selNeeds ? `What each one does attacking ${selPlace ? nameOf(selPlace) : ''}` : 'Pick an enemy land to compare'}>{selNeeds && selPlace ? `vs ${nameOf(selPlace)}` : 'vs —'}</span><span>Where</span></div>
               )}
               {shown.length > 0 && (
                 <ul className="cqc__list" aria-label="Your divisions" style={{ maxHeight: listH }}>
@@ -1160,7 +1174,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                     return (
                       <li key={d.cid}>
                         <button type="button" className={`cqc__row t${t} ${cur?.cid === d.cid ? 'is-on' : ''} ${dfilter === 'all' && onSel(d) ? 'is-here' : ''}`} aria-pressed={cur?.cid === d.cid} title={`${SIZE_NAME[t]} division · ${PLANETS[startOf(d, now).planet].name} ${nameAt(startOf(d, now).planet, startOf(d, now).at)}${d.state === 2 && !arrived(d) ? ` · arrives ${hm(d.arriveAt ?? now)}` : ''}${plans[d.cid]?.length ? ' · orders planned' : ''}`} onClick={() => pickDiv(d)}>
-                          <Tally t={t} />
+                          <Mercs n={d.cards} />
                           <span className="a">{n0(d.atk)}</span>
                           <span className="d">{n0(d.def)}</span>
                           <span className={`cqc__ig ${pc < 34 ? 'low' : pc < 67 ? 'mid' : ''}`}>
@@ -1184,7 +1198,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   <header className="cqc__ph">
                     <div className="cqc__phl">
                       <span className="cqc__k">{cur.state === 2 && !arrived(cur) ? `On the way · arrives ${hm(cur.arriveAt ?? now)} at ${nameAt(startOf(cur, now).planet, startOf(cur, now).at)}` : `Selected · at ${nameAt(startOf(cur, now).planet, startOf(cur, now).at)}`}</span>
-                      <h3><Tally t={sizeTier(cur)} />{n0(cur.atk)} <small>ATK</small> · {n0(cur.def)} <small>DEF</small></h3>
+                      <h3><Mercs n={cur.cards} />{n0(cur.atk)} <small>ATK</small> · {n0(cur.def)} <small>DEF</small></h3>
                     </div>
                     <span className="cqc__phb">
                       <button type="button" className="cqc__btn" title="Deselect all divisions" onClick={deselect}>Deselect</button>

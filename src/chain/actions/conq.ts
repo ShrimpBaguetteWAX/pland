@@ -24,6 +24,14 @@ export const conqArrive = (a: string, p: string, seasonId: number, cid: number):
   data: { season_id: seasonId, cid }
 })
 
+/** Resolves a division's fight once its time has come (anyone may send it; it has no owner field). */
+export const conqResolve = (a: string, p: string, seasonId: number, cid: number): AnyAction => ({
+  account: CONTRACTS.CONQUEST,
+  name: 'resolve',
+  authorization: [{ actor: a, permission: p }],
+  data: { season_id: seasonId, cid }
+})
+
 /** Walks a division one road to an adjacent sector, or jumps from a spaceport to another planet's spaceport. */
 export const conqMove = (a: string, p: string, seasonId: number, cid: number, planet: number, sector: number) =>
   order('move', a, p, { season_id: seasonId, cid, continent: planet, sector })
