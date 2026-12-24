@@ -620,6 +620,18 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   // Seat names on the chart: shown by default, can be hidden (kept in this browser).
   const [names, setNames] = useState(() => { try { return localStorage.getItem('pd-conq-names') !== 'off' } catch { return true } })
   // foes' alliance tag / wallet on the map
+  /** Height of the division list in the dock; drag the bar under it (or use the arrow keys on it). */
+  const [listH, setListH] = useState(() => { try { const v = Number(localStorage.getItem('pd-conq-listh')); return v >= 96 ? v : 340 } catch { return 340 } })
+  useEffect(() => { try { localStorage.setItem('pd-conq-listh', String(Math.round(listH))) } catch { /* private mode */ } }, [listH])
+  const clampH = (h: number) => Math.max(96, Math.min(900, h))
+  const dragList = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    const y0 = e.clientY, h0 = listH
+    const move = (ev: PointerEvent) => setListH(clampH(h0 + ev.clientY - y0))
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up) }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
   const [players, setPlayers] = useState(() => { try { return localStorage.getItem('pd-conq-players') !== 'off' } catch { return true } })
   const togglePlayers = () => setPlayers((v) => { try { localStorage.setItem('pd-conq-players', v ? 'off' : 'on') } catch { /* ignore */ } return !v })
   const [armClear, setArmClear] = useState(false)
@@ -798,6 +810,13 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   </g>
                 )
               })}
+              {/* picked division standing on a land: the same orbit as a moving one, around that land */}
+              {(() => {
+                if (!cur || focusCid === cur.cid) return null
+                const at = startOf(cur, now)
+                const pl = at.planet === p ? placeOf(at.at) : undefined
+                return pl ? <g className="cqc__standorb" transform={`translate(${pl.x} ${pl.y})`} style={{ ['--orb' as string]: ORBIT_COLOR.me }}><circle className="orb" r={pl.seat ? 50 : 38} /></g> : null
+              })()}
               {/* corner brackets on the selected land */}
               {selPlace && selPlace.planet === p && <path className="cqc__ret" transform={`translate(${selPlace.x} ${selPlace.y})`} d="M-36 -22V-36H-22M22 -36H36V-22M36 22V36H22M-22 36H-36V22" />}
             </svg>
@@ -909,7 +928,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                 )}
                 {shown.length > 0 && <div className="cqc__lh" aria-hidden="true"><span /><span>ATK</span><span>DEF</span><span>Integrity</span><span /><span>{dfilter === 'all' ? 'ETA' : 'Where'}</span></div>}
                 {shown.length > 0 && (
-                  <ul className="cqc__divs" aria-label="Your divisions">
+                  <ul className="cqc__divs" aria-label="Your divisions" style={{ maxHeight: listH }}>
                     {shown.map((d) => {
                       const pc = (d.left / d.gauge) * 100
                       return (
@@ -926,6 +945,9 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                       )
                     })}
                   </ul>
+                )}
+                {shown.length > 0 && (
+                  <div className="cqc__grip" role="separator" aria-orientation="horizontal" aria-label="Resize the division list" aria-valuenow={Math.round(listH)} aria-valuemin={96} aria-valuemax={900} tabIndex={0} title="Drag to resize the list" onPointerDown={dragList} onDoubleClick={() => setListH(340)} onKeyDown={(e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setListH((h) => clampH(h + (e.key === 'ArrowDown' ? 32 : -32))) } }}><i /></div>
                 )}
 
                 {cur ? (

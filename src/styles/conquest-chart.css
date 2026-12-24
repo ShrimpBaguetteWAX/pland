@@ -1002,3 +1002,13 @@ html.cqc-hidebars .mnav { transform: translateY(110%); }
 .cqc__de.is-hold { color: var(--ok); }
 .cqc__de.is-hold { display: inline-flex; gap: 4px; align-items: center; justify-content: flex-end; }
 .cqc__shd { flex: none; width: 11px; height: 11px; fill: var(--ok); }
+
+/* dock: drag bar under the division list (height is set inline and remembered) */
+.cqc__divs { border-bottom: 0; }
+.cqc__grip { flex: none; display: grid; place-items: center; height: 12px; border-top: 1px solid var(--line-hi); border-bottom: 1px solid var(--line-hi); background: var(--hull); cursor: row-resize; touch-action: none; }
+.cqc__grip i { width: 34px; height: 4px; border-top: 1px solid var(--steel-300); border-bottom: 1px solid var(--steel-300); }
+.cqc__grip:hover i, .cqc__grip:focus-visible i { border-color: var(--me); }
+.cqc__grip:focus-visible { outline: 2px solid var(--cyan-hi); outline-offset: -2px; }
+.cqc__standorb { pointer-events: none; }
+.cqc__standorb .orb { fill: none; stroke: var(--orb); stroke-width: 3; stroke-dasharray: 6 6; transform-box: fill-box; transform-origin: center; animation: cqc-orbit 6s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .cqc__standorb .orb { animation: none; } }
