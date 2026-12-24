@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState } from 'react'
 
-import { conqAttack, conqClaim, conqEnroll, conqFortify, conqMove, conqRepair, conqWithdraw } from '@/chain/actions/conq'
+import { conqArrive, conqAttack, conqClaim, conqEnroll, conqFortify, conqMove, conqRepair, conqWithdraw } from '@/chain/actions/conq'
 import { PAYOUT_HOURS_UTC, PLANETS, SECTOR_KINDS, useConquestMe, useConquestWear, type Conquest as CqData, type CqDivision, type CqPlace } from '@/data/conquest'
 import { useArmy, useGameBalance } from '@/data/game'
 import { queryClient } from '@/data/queryClient'
@@ -344,11 +344,13 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     if (busy || execWhy) return
     const done = due.filter((x) => x.done).map((x) => x.d.cid)
     if (sends.length) {
-      const ok = await run((a, pm) => sends.map(({ d, s }) => {
+      const ok = await run((a, pm) => sends.flatMap(({ d, s }) => {
+        // Arrived but not settled yet: settle it first, or the contract still sees it on the road.
+        const pre = d.state === 2 && (d.arriveAt ?? Infinity) <= Date.now() ? [conqArrive(a, pm, sid, d.cid)] : []
         const st = s.step
-        if (st.k === 'move') return conqMove(a, pm, sid, d.cid, st.planet, st.to)
-        if (st.k === 'repair') return conqRepair(a, pm, sid, d.cid, s.amount)
-        return conqAttack(a, pm, sid, d.cid)
+        if (st.k === 'move') return [...pre, conqMove(a, pm, sid, d.cid, st.planet, st.to)]
+        if (st.k === 'repair') return [...pre, conqRepair(a, pm, sid, d.cid, s.amount)]
+        return [...pre, conqAttack(a, pm, sid, d.cid)]
       }), `${sends.length} ${sends.length === 1 ? 'order' : 'orders'} sent`, 'conq-plan')
       if (!ok) return
       done.push(...sends.map((x) => x.d.cid))
@@ -456,6 +458,8 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
    * its road time, and it ends at arriveAt. Past arriveAt it waits at the end until the chain settles.
    */
   const onRoad = routes.flatMap((d) => {
+    // Arrived (only waiting for the chain to settle it): no longer on the road.
+    if (d.arriveAt && d.arriveAt <= now) return []
     const ids = [d.sector, ...route(data.places, p, d.sector, d.toSector)]
     const pts = ids.map((id) => placeOf(id)).filter((x): x is CqPlace => !!x)
     if (pts.length < 2) return []
@@ -635,7 +639,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
             </svg>
 
             {onRoad.filter((r) => r.d.mine || side(r.d) === 'us').map(({ d, x, y }) => (
-              <span key={d.cid} className={`cqc__eta ${d.mine ? 'is-me' : ''}`} style={pct({ x, y })} title={`${label(d)} · arrives ${hm(d.arriveAt ?? now)}`}>{d.arriveAt && d.arriveAt <= now ? 'arrived' : fmtMin(minutesTo(d))}</span>
+              <span key={d.cid} className={`cqc__eta ${d.mine ? 'is-me' : ''}`} style={pct({ x, y })} title={`${label(d)} · arrives ${hm(d.arriveAt ?? now)}`}>{fmtMin(minutesTo(d))}</span>
             ))}
             <button type="button" className={`cqc__names ${names ? 'is-on' : ''}`} aria-pressed={names} onClick={toggleNames}>Names</button>
             {places.map((pl) => {

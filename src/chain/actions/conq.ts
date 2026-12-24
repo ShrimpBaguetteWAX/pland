@@ -5,7 +5,8 @@ import { CONTRACTS } from '@/chain/config'
 /*
  * Conquest orders (conq.pdef). Each is one action signed by the player; the move fee (1 DEF) and the
  * enrollment fee come from the in-game balance, repairs from the nanite stock. Arrivals and fights are
- * settled by the contract's own operator (arrive, resolve), not by the player.
+ * settled by the contract's operator (arrive, resolve); a player may send arrive too, which the site does
+ * for a division whose arrival time has passed but is not settled yet.
  */
 
 const order = (name: string, account: string, permission: string, data: Record<string, unknown>): AnyAction => ({
@@ -13,6 +14,14 @@ const order = (name: string, account: string, permission: string, data: Record<s
   name,
   authorization: [{ actor: account, permission }],
   data: { owner: account, ...data }
+})
+
+/** Settles a division that has reached its destination (anyone may send it; it has no owner field). */
+export const conqArrive = (a: string, p: string, seasonId: number, cid: number): AnyAction => ({
+  account: CONTRACTS.CONQUEST,
+  name: 'arrive',
+  authorization: [{ actor: a, permission: p }],
+  data: { season_id: seasonId, cid }
 })
 
 /** Walks a division one road to an adjacent sector, or jumps from a spaceport to another planet's spaceport. */
