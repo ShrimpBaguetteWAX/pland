@@ -984,5 +984,5 @@ html.cqc-hidebars .mnav { transform: translateY(110%); }
 
 /* picked division: path stays in its side colour (--sel set per route), an orange ring orbits the token */
 @keyframes cqc-orbit { to { transform: rotate(360deg); } }
-.cqc__route .tok .orb { fill: none; stroke: #ff8a1f; stroke-width: 3; stroke-dasharray: 6 6; animation: cqc-orbit 6s linear infinite; }
+.cqc__route .tok .orb { fill: none; stroke: var(--orb, #ff8a1f); stroke-width: 3; stroke-dasharray: 6 6; animation: cqc-orbit 6s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .cqc__route .tok .orb { animation: none; } }

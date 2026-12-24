@@ -51,6 +51,8 @@ const CODE_LETTER = 'AJRUXYZ'
 const HALL_COLOR = ['#EEF3F6', '#C98A5E', '#8FB8DE', '#3CCF95', '#FF6A3D', '#B48CF2', '#E58AA0']
 const codeOf = (all: CqPlace[], pl: CqPlace) => `${CODE_LETTER[pl.hall]}${pl.seat ? 0 : all.filter((x) => x.planet === pl.planet && x.hall === pl.hall && !x.seat && x.id <= pl.id).length}`
 const SIDE3 = ['me', 'us', 'foe'] as const
+/** Orbit ring on a picked division: orange for yours, a darker shade of the side colour for others. */
+const ORBIT_COLOR: Record<string, string> = { me: '#FF8A1F', us: '#1A7F9C', foe: '#A8231B', solo: '#A8231B' }
 const SIDE_COLOR: Record<string, string> = { me: '#FFC940', us: '#2FBCD8', foe: '#F0473C', solo: '#F0473C' }
 const n0 = (v: number) => formatNumber(v, 0)
 const fmtMin = (m: number) => (m <= 0 ? 'now' : m < 60 ? `${m} m` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} m`)
@@ -733,7 +735,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
               })}
               {/* the selected division's route last, so it draws on top of the others */}
               {[...onRoad].sort((r1, r2) => Number(r1.d.cid === focusCid) - Number(r2.d.cid === focusCid)).map(({ d, pts, seg, x, y, ang }) => (
-                <g key={d.cid} className={`cqc__route ${focusCid === d.cid ? 'is-focus' : focus !== null ? 'is-dim' : ''}`} stroke={SIDE_COLOR[side(d)]} style={{ ['--sel' as string]: SIDE_COLOR[side(d)] }}>
+                <g key={d.cid} className={`cqc__route ${focusCid === d.cid ? 'is-focus' : focus !== null ? 'is-dim' : ''}`} stroke={SIDE_COLOR[side(d)]} style={{ ['--sel' as string]: SIDE_COLOR[side(d)], ['--orb' as string]: ORBIT_COLOR[side(d)] }}>
                   {/* hairline path: travelled part faint, the rest dashed; the division itself is a ringed token */}
                   <polyline className="done" points={[...pts.slice(0, seg + 1), { x, y }].map((q) => `${q.x},${q.y}`).join(' ')} />
                   <polyline className="todo" points={[{ x, y }, ...pts.slice(seg + 1)].map((q) => `${q.x},${q.y}`).join(' ')} />
