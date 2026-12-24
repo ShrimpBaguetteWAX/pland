@@ -7,7 +7,7 @@ import { queryClient } from '@/data/queryClient'
 import { formatNumber } from '@/lib/format'
 import { useTransaction } from '@/wallet/useTransaction'
 
-import { OUTCOME, route, schedule, startOf, usePlans, type Holder, type PlanDiv, type Planned, type Step } from './conquestPlan'
+import { OUTCOME, roadMinutes, route, schedule, startOf, usePlans, type Holder, type PlanDiv, type Planned, type Step } from './conquestPlan'
 
 import '../styles/conquest-chart.css'
 
@@ -451,6 +451,25 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   }, [places])
   const pct = (pl: { x: number; y: number }) => ({ left: `${(pl.x / W) * 100}%`, top: `${(pl.y / H) * 100}%` })
   const routes = divs.filter((d) => d.moving && d.planet === p && d.toPlanet === p)
+  /**
+   * Where a division on the way is: a move can cross several roads (the shortest path), each taking
+   * its road time, and it ends at arriveAt. Past arriveAt it waits at the end until the chain settles.
+   */
+  const onRoad = routes.flatMap((d) => {
+    const ids = [d.sector, ...route(data.places, p, d.sector, d.toSector)]
+    const pts = ids.map((id) => placeOf(id)).filter((x): x is CqPlace => !!x)
+    if (pts.length < 2) return []
+    const total = (pts.length - 1) * roadMinutes(d.move) * 60000
+    const f = d.arriveAt ? Math.min(1, Math.max(0, 1 - (d.arriveAt - now) / total)) : 0
+    const seg = Math.min(pts.length - 2, Math.floor(f * (pts.length - 1)))
+    const g = f * (pts.length - 1) - seg
+    const s0 = pts[seg], s1 = pts[seg + 1]
+    const x = s0.x + (s1.x - s0.x) * g, y = s0.y + (s1.y - s0.y) * g
+    return [{ d, pts, seg, x, y, f, ang: (Math.atan2(s1.y - s0.y, s1.x - s0.x) * 180) / Math.PI }]
+  })
+  // Seat names on the chart: shown by default, can be hidden (kept in this browser).
+  const [names, setNames] = useState(() => { try { return localStorage.getItem('pd-conq-names') !== 'off' } catch { return true } })
+  const toggleNames = () => setNames((v) => { try { localStorage.setItem('pd-conq-names', v ? 'off' : 'on') } catch { /* ignore */ } return !v })
   const chevrons = (a: CqPlace, b: CqPlace, n: number) => {
     const ang = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
     return Array.from({ length: n }, (_, i) => {
@@ -574,17 +593,19 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   </g>
                 )
               })}
-              {routes.map((d) => {
-                const a = placeOf(d.sector), b = placeOf(d.toSector)
-                if (!a || !b) return null
-                return (
-                  <g key={d.cid} className="cqc__route" stroke={SIDE_COLOR[side(d)]}>
-                    {chevrons(a, b, 4).map((c, i) => (
-                      <path key={i} transform={`translate(${c.x} ${c.y}) rotate(${c.ang})`} d="M-6 -8 4 0 -6 8" />
-                    ))}
+              {onRoad.map(({ d, pts, seg, x, y, ang }) => (
+                <g key={d.cid} className="cqc__route" stroke={SIDE_COLOR[side(d)]}>
+                  <polyline className="done" points={[...pts.slice(0, seg + 1), { x, y }].map((q) => `${q.x},${q.y}`).join(' ')} />
+                  {pts.slice(seg).flatMap((q, i, arr) => {
+                    if (i === arr.length - 1) return []
+                    const from = i === 0 ? { ...q, x, y } : q
+                    return chevrons(from as CqPlace, arr[i + 1], i === 0 ? 2 : 3).map((c, j) => <path key={`${i}-${j}`} transform={`translate(${c.x} ${c.y}) rotate(${c.ang})`} d="M-6 -8 4 0 -6 8" />)
+                  })}
+                  <g className="mk" transform={`translate(${x} ${y}) rotate(${ang})`} fill={SIDE_COLOR[side(d)]}>
+                    <path d="M-18 -17 21 0 -18 17 -9 0z" />
                   </g>
-                )
-              })}
+                </g>
+              ))}
               {cur && reach.size > 0 && (() => {
                 const a = placeOf(endOf(cur).at)
                 return a ? reachIds.map((id) => { const b = placeOf(id)!; return <line key={id} className={`cqc__reach c-${reach.get(id)!.res}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} /> }) : null
@@ -613,12 +634,16 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
               })()}
             </svg>
 
+            {onRoad.filter((r) => r.d.mine || side(r.d) === 'us').map(({ d, x, y }) => (
+              <span key={d.cid} className={`cqc__eta ${d.mine ? 'is-me' : ''}`} style={pct({ x, y })} title={`${label(d)} · arrives ${hm(d.arriveAt ?? now)}`}>{d.arriveAt && d.arriveAt <= now ? 'arrived' : fmtMin(minutesTo(d))}</span>
+            ))}
+            <button type="button" className={`cqc__names ${names ? 'is-on' : ''}`} aria-pressed={names} onClick={toggleNames}>Names</button>
             {places.map((pl) => {
               const h = holderOf(pl.id)
               const kind = KIND[pl.hall]
               const n = here(pl.id).filter((d) => d !== h).length + coming(pl.id).length
               const mineHere = [...here(pl.id), ...coming(pl.id)].some((d) => d.mine)
-              const showPlate = pl.seat || hover === pl.id || sel === pl.id
+              const showPlate = (names && pl.seat) || hover === pl.id || sel === pl.id || reach.has(pl.id)
               const pr = pay(pl)
               const flip = pl.y < 150
               return (
@@ -692,6 +717,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                             <span className="cqc__sv"><svg viewBox="0 0 24 24" aria-label="DEF"><path d={ICON.shield} /></svg>{n0(d.def)}</span>
                             <span className="cqc__ib"><b className={pc <= 0 ? 'z' : pc < 34 ? 'low' : pc < 67 ? 'mid' : ''} style={{ width: `${pc}%` }} /></span>
                             <span className={`cqc__dp ${d.left <= 0 ? 'z' : ''}`}>{pctOf(d.left, d.gauge)}%</span>
+                            <span className="cqc__de">{d.state === 2 && d.arriveAt ? (d.arriveAt <= now ? 'arrived' : fmtMin(Math.round((d.arriveAt - now) / 60000))) : ''}</span>
                           </button>
                         </li>
                       )
@@ -703,7 +729,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   <div className="cqc__planbox">
                     <header className="cqc__ph">
                       <div>
-                        <span className="cqc__kk">{cur.state === 2 ? `Arrives ${hm(cur.arriveAt ?? now)} at` : 'Orders for'}</span>
+                        <span className="cqc__kk">{cur.state === 2 ? `Arrives in ${fmtMin(Math.max(0, Math.round(((cur.arriveAt ?? now) - now) / 60000)))} · ${hm(cur.arriveAt ?? now)} at` : 'Orders for'}</span>
                         <b>{nameAt(startOf(cur, now).planet, startOf(cur, now).at)}</b>
                       </div>
                       <button type="button" className="cqc__lnk" disabled={spectating || busy || cur.state === 2} title={cur.state === 2 ? 'Not while on the way' : 'Take this division out of the season'} onClick={() => void withdraw(cur)}>Withdraw</button>
