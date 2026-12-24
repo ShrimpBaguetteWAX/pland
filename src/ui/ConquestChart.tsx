@@ -731,9 +731,11 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   {/* hairline path: travelled part faint, the rest dashed; the division itself is a ringed token */}
                   <polyline className="done" points={[...pts.slice(0, seg + 1), { x, y }].map((q) => `${q.x},${q.y}`).join(' ')} />
                   <polyline className="todo" points={[{ x, y }, ...pts.slice(seg + 1)].map((q) => `${q.x},${q.y}`).join(' ')} />
-                  <g transform={`translate(${pts[pts.length - 1].x} ${pts[pts.length - 1].y})`}>
-                    <path className="ticks" d="M-34 -22v-12h12M22 -34h12v12M34 22v12h-12M-22 34h-12v-12" />
-                  </g>
+                  {focusCid === d.cid && (
+                    <g transform={`translate(${pts[pts.length - 1].x} ${pts[pts.length - 1].y})`}>
+                      <path className="ticks" d="M-34 -22v-12h12M22 -34h12v12M34 22v12h-12M-22 34h-12v-12" />
+                    </g>
+                  )}
                   {(() => {
                     const r = 11 * MARK_SCALE[sizeTier(d)]
                     return (
@@ -741,9 +743,9 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                         <g className="tok" transform={`translate(${x} ${y})`}>
                           <circle className="sh" r={r + 4} />
                           <circle className="rg" r={r} />
-                          <path transform={`rotate(${ang}) scale(${r / 22})`} d="M-9 -8 11 0 -9 8 -4 0z" fill={focusCid === d.cid ? 'var(--sel)' : SIDE_COLOR[side(d)]} />
+                          <path transform={`rotate(${ang}) scale(${r / 22})`} d="M-9 -8 11 0 -9 8 -4 0z" className="hd" style={{ fill: focusCid === d.cid ? 'var(--sel)' : SIDE_COLOR[side(d)] }} />
                         </g>
-                        {(d.mine || side(d) === 'us' || focusCid === d.cid) && <text className="cqc__tketa" x={x} y={y + r + 20}>{fmtMin(minutesTo(d))}</text>}
+                        {(d.mine || side(d) === 'us' || focusCid === d.cid) && <text className="cqc__tketa" x={x} y={y + r + 20} style={{ fill: focusCid === d.cid ? 'var(--sel)' : SIDE_COLOR[side(d)] }}>{fmtMin(minutesTo(d)).replace(/ (?=[hm])/g, '')}</text>}
                         {players && !d.mine && <text className="cqc__mktag" x={x} y={y - r - 12}>{who(d)}</text>}
                       </>
                     )

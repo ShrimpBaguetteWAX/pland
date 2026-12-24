@@ -954,3 +954,6 @@ html.cqc-hidebars .mnav { transform: translateY(110%); }
 .cqc__route.is-focus .done { stroke-width: 4; stroke-opacity: 0.5; }
 .cqc__route.is-focus .ticks { stroke: var(--sel); stroke-opacity: 1; transform-box: fill-box; transform-origin: center; animation: cqc-breathe 1.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .cqc__route.is-focus .todo, .cqc__route.is-focus .ticks { animation: none; } }
+.cqc__route .tok .hd { stroke: none; }
+/* ETA under a token (as in the "animated gold" stylesheet): side-coloured mono text with a dark outline */
+.cqc__route .cqc__tketa { stroke: #05080c; stroke-width: 4px; paint-order: stroke; font-family: 'JetBrains Mono', ui-monospace, monospace; font-weight: 700; font-size: 16px; letter-spacing: 0; text-anchor: middle; pointer-events: none; }
