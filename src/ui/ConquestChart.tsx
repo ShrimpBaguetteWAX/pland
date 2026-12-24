@@ -478,25 +478,34 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     if (busy || execWhy) return
     const done = due.filter((x) => x.done).map((x) => x.d.cid)
     if (sends.length) {
-      const ok = await run(async (a, pm) => {
-        // Read the divisions fresh from the chain: any still on the road there (state 2) is settled with
-        // arrive first, or the contract rejects the order (the page's copy can be a few seconds old).
-        const onRoad = new Set<number>()
+      // Read the divisions fresh from the chain (the page's copy can be a few seconds old):
+      // on the road (2) → arrive first; already holding its land (1) → an attack is spent, drop it;
+      // fight pending (3) → an attack waits until the fight is resolved.
+      const chain = new Map<number, number>()
+      if (account) {
         try {
           const rows = await getRows<{ cid: number; owner: string; state: number }>({ code: CONTRACTS.CONQUEST, scope: scopeOf(sid), table: 'cdivisions', limit: 1000 })
-          for (const r of rows) if (String(r.owner) === a && Number(r.state) === 2) onRoad.add(Number(r.cid))
-        } catch { for (const x of sends) if (x.d.state === 2) onRoad.add(x.d.cid) }
-        return sends.flatMap(({ d, s }) => {
-        const pre = onRoad.has(d.cid) || (d.state === 2 && (d.arriveAt ?? Infinity) <= Date.now()) ? [conqArrive(a, pm, sid, d.cid)] : []
-        const st = s.step
-        if (st.k === 'move') return [...pre, conqMove(a, pm, sid, d.cid, st.planet, st.to)]
-        if (st.k === 'repair') return [...pre, conqRepair(a, pm, sid, d.cid, s.amount)]
-        return [...pre, conqAttack(a, pm, sid, d.cid)]
-        })
-      }, `${sends.length} ${sends.length === 1 ? 'order' : 'orders'} sent`, 'conq-plan')
-      if (!ok) return
-      done.push(...sends.map((x) => x.d.cid))
-      refresh()
+          for (const r of rows) if (String(r.owner) === account) chain.set(Number(r.cid), Number(r.state))
+        } catch { /* fall back to the page's copy */ }
+      }
+      const stOf = (d: PlanDiv) => chain.get(d.cid) ?? d.state
+      const spent = sends.filter(({ d, s }) => s.step.k === 'attack' && stOf(d) === 1)
+      const held = sends.filter(({ d, s }) => s.step.k === 'attack' && stOf(d) === 3)
+      const go = sends.filter((x) => !spent.includes(x) && !held.includes(x))
+      if (go.length) {
+        const ok = await run((a, pm) => go.flatMap(({ d, s }) => {
+          const pre = stOf(d) === 2 || (d.state === 2 && (d.arriveAt ?? Infinity) <= Date.now()) ? [conqArrive(a, pm, sid, d.cid)] : []
+          const st = s.step
+          if (st.k === 'move') return [...pre, conqMove(a, pm, sid, d.cid, st.planet, st.to)]
+          if (st.k === 'repair') return [...pre, conqRepair(a, pm, sid, d.cid, s.amount)]
+          return [...pre, conqAttack(a, pm, sid, d.cid)]
+        }), `${go.length} ${go.length === 1 ? 'order' : 'orders'} sent`, 'conq-plan')
+        if (!ok) return
+        done.push(...go.map((x) => x.d.cid))
+        refresh()
+      }
+      // the land is already theirs: every attack queued next for it is spent
+      if (spent.length) savePlans((cur) => { const n = { ...cur }; for (const { d } of spent) { const l = n[d.cid] ?? []; let i = 0; while (l[i]?.k === 'attack') i++; n[d.cid] = l.slice(i) } return n })
     }
     if (done.length) savePlans((cur) => { const n = { ...cur }; for (const c of done) n[c] = (n[c] ?? []).slice(1); return n })
   }

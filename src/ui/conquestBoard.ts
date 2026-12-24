@@ -45,7 +45,8 @@ export function useBoardFields(planet: number, places: CqPlace[]) {
 }
 
 /** Printed colours: owned lands saturated, everyone else dark slate (a shade per hall), the spaceport darker. */
-export const PRINT: Record<string, [number, number, number]> = { me: [214, 160, 48], us: [52, 118, 172], foe: [178, 58, 42], solo: [178, 58, 42], port: [78, 80, 84] }
+/** Held lands sit a shade deeper than the pieces and routes (SIDE_COLOR), so roads and armies read on top. */
+export const PRINT: Record<string, [number, number, number]> = { me: [150, 113, 38], us: [42, 86, 124], foe: [126, 46, 34], solo: [126, 46, 34], port: [78, 80, 84] }
 const SLATE: [number, number, number][] = [[62, 64, 68], [58, 62, 68], [64, 62, 62], [60, 62, 64], [58, 64, 66], [64, 64, 62], [60, 60, 66]]
 
 const make = (w: number, h: number) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c }
