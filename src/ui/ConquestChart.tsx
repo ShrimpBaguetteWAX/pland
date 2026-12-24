@@ -182,8 +182,16 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const places = useMemo(() => data.places.filter((x) => x.planet === p).sort((a, b) => a.id - b.id), [data.places, p])
   const placeOf = (id: number) => places.find((x) => x.id === id)
 
-  const onPlanet = useMemo(() => data.divisions.filter((d) => d.planet === p || (d.state === 2 && d.toPlanet === p)), [data.divisions, p])
-  const wear = useConquestWear([...onPlanet.map((d) => d.owner), ...(account ? [account] : [])])
+  const wear = useConquestWear([...data.divisions.map((d) => d.owner), ...(account ? [account] : [])])
+  /** Enemy divisions knocked to 0 integrity don't matter: they are left out everywhere (pins, roads, lands, counts). */
+  const isFriend = (o: string) => o === account || (!!myAlly && allyOf.get(o) === myAlly)
+  const deadFoe = (d: { owner: string; id: number; atk: number; def: number }) =>
+    !isFriend(d.owner) && !!wear.data && (d.atk + d.def) * 20 - (wear.data.get(`${d.owner}:${d.id}`) ?? 0) <= 0
+  const onPlanet = useMemo(
+    () => data.divisions.filter((d) => (d.planet === p || (d.state === 2 && d.toPlanet === p)) && !deadFoe(d)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data.divisions, p, wear.data, account, myAlly, allyOf]
+  )
   const divs: Div[] = useMemo(
     () =>
       onPlanet.map((d) => {
@@ -299,9 +307,9 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     for (const sc of data.sectors) {
       if (sc.planet !== i || !sc.holder) continue
       const d = data.divisions.find((x) => x.cid === sc.holder)
-      if (d) lands[who(d.owner)]++
+      if (d && !deadFoe(d)) lands[who(d.owner)]++
     }
-    for (const d of data.divisions) if (d.planet === i || (d.state === 2 && d.toPlanet === i)) divsN[who(d.owner)]++
+    for (const d of data.divisions) if ((d.planet === i || (d.state === 2 && d.toPlanet === i)) && !deadFoe(d)) divsN[who(d.owner)]++
     return { lands, divs: divsN, total: data.places.filter((x) => x.planet === i).length || 40 }
   })
   const pickPlanet = (i: number) => { setPlanet(i); setSel(data.places.find((x) => x.planet === i && x.hall === 0)?.id ?? 0); setPicking(false); setPmOpen(false) }
@@ -708,7 +716,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
             {places.map((pl) => {
               const h = holderOf(pl.id)
               const kind = KIND[pl.hall]
-              const n = here(pl.id).filter((d) => d !== h).length + coming(pl.id).length
+              const n = [...here(pl.id).filter((d) => d !== h), ...coming(pl.id)].filter((d) => !d.down).length
               const mineHere = [...here(pl.id), ...coming(pl.id)].some((d) => d.mine)
               // Names off: no plates at all, only the one under the pointer.
               const showPlate = hover === pl.id || (names && (pl.seat || sel === pl.id || reach.has(pl.id)))
