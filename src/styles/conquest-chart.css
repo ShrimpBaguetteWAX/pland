@@ -775,3 +775,9 @@ html.cqc-full .cqc__tl[open] .cqc__lanes { max-height: 30vh; overflow-y: auto; }
 .cqc__rowbtn { position: absolute; inset: 0; z-index: 1; padding: 0; border: 0; background: none; cursor: pointer; }
 .cqc__rowbtn:hover { background: color-mix(in srgb, var(--me) 8%, transparent); }
 .cqc__rowbtn:focus-visible { outline: 2px solid var(--cyan-hi); outline-offset: -2px; }
+
+/* scrolled into the conquest map: site bar and menu slide away until scrolling up */
+.top, .mnav { transition: transform 0.22s ease; }
+html.cqc-hidebars .top { transform: translateY(-100%); }
+html.cqc-hidebars .mnav { transform: translateY(110%); }
+@media (prefers-reduced-motion: reduce) { .top, .mnav { transition: none; } }

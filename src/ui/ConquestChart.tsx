@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 
 import { conqArrive, conqAttack, conqClaim, conqEnroll, conqFortify, conqMove, conqRepair, conqWithdraw } from '@/chain/actions/conq'
 import { PAYOUT_HOURS_UTC, PLANETS, SECTOR_KINDS, useConquestMe, useConquestWear, type Conquest as CqData, type CqDivision, type CqPlace } from '@/data/conquest'
@@ -136,6 +136,29 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const now = useNow(1000)
   const [planet, setPlanet] = useState<number | null>(null)
   const [pmOpen, setPmOpen] = useState(false)
+  /*
+   * Scrolled down into the map: the site bar and menu slide away so the whole map fits on screen;
+   * scrolling up brings them back. Only while this page is the one shown.
+   */
+  const secRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const root = document.documentElement
+    let last = window.scrollY
+    const onScroll = () => {
+      const el = secRef.current, y = window.scrollY
+      if (!el || el.offsetParent === null) { root.classList.remove('cqc-hidebars'); last = y; return }
+      const top = el.getBoundingClientRect().top + y
+      if (y < top - 8) root.classList.remove('cqc-hidebars')
+      else if (y > last + 2) root.classList.add('cqc-hidebars')
+      else if (y < last - 2) root.classList.remove('cqc-hidebars')
+      last = y
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    // another page shown (this one hidden): bring the bars back
+    const ro = new ResizeObserver(() => { if (secRef.current?.offsetParent === null) root.classList.remove('cqc-hidebars') })
+    if (secRef.current) ro.observe(secRef.current)
+    return () => { window.removeEventListener('scroll', onScroll); ro.disconnect(); root.classList.remove('cqc-hidebars') }
+  }, [])
   useEffect(() => {
     if (!pmOpen) return
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setPmOpen(false) }
@@ -580,7 +603,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const status = ['Draft', 'Enrolment open', 'Running', 'Closed'][data.season.status] ?? ''
 
   return (
-    <section className="cqc" style={{ ['--accent' as string]: ACCENT[p] }}>
+    <section className="cqc" ref={secRef} style={{ ['--accent' as string]: ACCENT[p] }}>
 
 
       <div className="cqc__stage">
