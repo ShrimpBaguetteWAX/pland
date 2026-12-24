@@ -56,6 +56,8 @@ export interface CqSeason {
   id: number
   /** 0 draft, 1 enrolling, 2 running, 3 closed. */
   status: number
+  /** A payout is being worked through on chain (tick_phase not 0): orders are refused until it ends. */
+  ticking: boolean
   /** When the fighting starts (ms). */
   opensAt: number
   day: number
@@ -134,7 +136,7 @@ export interface Conquest {
 async function fetchConquest(): Promise<Conquest | null> {
   const code = CONTRACTS.CONQUEST
   const [seasons, config] = await Promise.all([
-    getRows<{ season_id: number; status: number; day: number; start_at: string; created_at: string; end_at: string; burned_def: string; share_value: string[] }>({ code, scope: code, table: 'seasons' }),
+    getRows<{ season_id: number; status: number; day: number; tick_phase?: number; start_at: string; created_at: string; end_at: string; burned_def: string; share_value: string[] }>({ code, scope: code, table: 'seasons' }),
     getRows<{ pts_share: number; sector_token: number[] }>({ code, scope: code, table: 'config', limit: 1 })
   ])
   const placeRows = await getRows<{ continent: number; id: number; hall: number; seat: number; shares: number; max_cards: number; x: number; y: number; steps: number[] }>({ code, scope: code, table: 'places', limit: 1000 }).catch(() => [])
@@ -163,7 +165,7 @@ async function fetchConquest(): Promise<Conquest | null> {
     return d ? { planet: d.planet, sector: d.sector } : places.length ? { planet: Math.floor(key / 64), sector: key % 64 } : { planet: Math.floor(key / 8), sector: key % 8 }
   }
   return {
-    season: { id, status: Number(s.status), opensAt: t(s.start_at) ?? 0, day: Number(s.day), startAt: t(s.created_at) ?? 0, burned: parseFloat(String(s.burned_def)) || 0, endAt: t(s.end_at) ?? 0, share: Object.fromEntries(shares.slice(0, 3).map((a) => [a.symbol, a.amount])), shareByPlanet },
+    season: { id, status: Number(s.status), ticking: Number(s.tick_phase ?? 0) !== 0, opensAt: t(s.start_at) ?? 0, day: Number(s.day), startAt: t(s.created_at) ?? 0, burned: parseFloat(String(s.burned_def)) || 0, endAt: t(s.end_at) ?? 0, share: Object.fromEntries(shares.slice(0, 3).map((a) => [a.symbol, a.amount])), shareByPlanet },
     sectors: sectors.map((x) => ({ ...where(Number(x.key), Number(x.occupant)), holder: Number(x.occupant) || null, owner: x.owner, fort: Number(x.fort), streak: Number(x.streak), united: !!Number(x.united) })),
     divisions: divs,
     places,

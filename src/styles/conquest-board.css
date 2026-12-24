@@ -91,7 +91,6 @@
 .cqc__plate { pointer-events: none; }
 .cqc__plate .bn { font: 700 23px var(--print); letter-spacing: 0.06em; text-transform: uppercase; fill: var(--ink); text-anchor: middle; }
 .cqc__plate .bn2 { font: 700 16px var(--text); fill: #3d3226; text-anchor: middle; }
-.cqc__stand { fill: none; stroke: var(--me); stroke-width: 4; stroke-dasharray: 6 6; pointer-events: none; }
 .cqc__threat { pointer-events: auto; }
 .cqc__planpath path { fill: none; stroke: var(--me); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 2 12; }
 .cqc__planpath .under { stroke: var(--ink); stroke-width: 10; stroke-dasharray: none; opacity: 0.55; }
@@ -183,11 +182,12 @@
 /* ---- the tray ---- */
 .cqc__dock { contain: size; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; border-radius: 4px; background: var(--black); box-shadow: var(--gloss); }
 .cqc__dock > * { flex: none; }
-.cqc__tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px 10px 0; }
+.cqc__tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 8px 10px 0; }
 .cqc__tabs button { display: flex; align-items: center; justify-content: center; gap: 6px; height: 40px; border-radius: 4px; font: 600 16px var(--label); letter-spacing: 0.12em; text-transform: uppercase; color: var(--tx3); }
 .cqc__tabs button:hover { color: var(--tx2); }
 .cqc__tabs .is-on { color: var(--tx); background: #202124; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), inset 0 -2px 0 var(--me); }
 .cqc__inc { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--foe); color: #fff; font: 600 12px var(--label); letter-spacing: 0; }
+.cqc__landtag { padding: 1px 6px; border-radius: 3px; background: #2a2b2f; color: var(--cream); font: 600 12.5px var(--label); letter-spacing: 0.04em; }
 .cqc__tools { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; padding: 8px 10px; }
 .cqc__tools button { display: grid; justify-items: center; gap: 3px; padding: 7px 0 5px; border-radius: 4px; font: 600 12.5px var(--label); letter-spacing: 0.08em; text-transform: uppercase; color: var(--tx2); background: var(--pewter); box-shadow: var(--pewEdge); }
 .cqc__tools button:hover { color: var(--tx); }
@@ -390,6 +390,17 @@ html.cqc-hidebars .mnav { transform: translateY(110%); }
 .cqc__borders .b-land { stroke: rgba(10, 8, 6, 0.62); stroke-width: 2.2; }
 .cqc__borders .b-hall { stroke: #0b0908; stroke-width: 4; }
 .cqc__borders .b-coast { stroke: #0b0908; stroke-width: 5; }
+
+/* the picked division: a ground ring, everyone else fades back, its route marches */
+.cqc__pickring ellipse { fill: none; pointer-events: none; }
+.cqc__pickring .r0 { stroke: #0b0908; stroke-width: 9; opacity: 0.7; }
+.cqc__pickring .r1 { stroke: var(--cream); stroke-width: 4; }
+.cqc__pickring .r2 { stroke: var(--me); stroke-width: 5; stroke-dasharray: 12 7; animation: cqc-march 1.2s linear infinite; }
+.cqc__ov.has-pick .cqc__rt:not(.is-pick), .cqc__ov.has-pick .cqc__gar:not(.is-pick) { opacity: 0.4; filter: saturate(0.35); }
+.cqc__rt.is-pick .todo { stroke-dasharray: 12 7; animation: cqc-march 0.9s linear infinite; }
+.cqc__planpath path:not(.under) { stroke-dasharray: 12 7; animation: cqc-march 0.9s linear infinite; }
+@keyframes cqc-march { to { stroke-dashoffset: -19; } }
+@media (prefers-reduced-motion: reduce) { .cqc__pickring .r2, .cqc__rt.is-pick .todo, .cqc__planpath path { animation: none; } }
 
 /* the picked land, highlighted whole */
 .cqc__selland path { pointer-events: none; stroke-linejoin: round; }

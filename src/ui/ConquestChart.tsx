@@ -198,7 +198,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     return () => { window.removeEventListener('keydown', key); window.removeEventListener('pointerdown', down) }
   }, [pmOpen])
   const [sel, setSel] = useState<number>(0)
-  const [tab, setTab] = useState<'orders' | 'incoming' | null>(null)
+  const [tab, setTab] = useState<'orders' | 'land' | 'incoming' | null>(null)
   // Full screen (desktop): hides the site's top bar and menu; also asks the browser for full screen.
   const [full, setFull] = useState(false)
   useEffect(() => {
@@ -473,7 +473,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     return s && !s.blocked && s.step.k !== 'wait' && s.start > now ? Math.min(m, s.start) : m
   }, Infinity)
   const watching = myDivs.filter((d) => sched.get(d.cid)?.[0]?.step.k === 'wait').length
-  const execWhy = spectating ? 'Read-only: not your account' : (balance?.def ?? 0) < needDef ? `Needs ${needDef} DEF in the in-game balance` : ''
+  const execWhy = spectating ? 'Read-only: not your account' : data.season.ticking ? 'Payout running on chain · retry in a minute' : (balance?.def ?? 0) < needDef ? `Needs ${needDef} DEF in the in-game balance` : ''
   async function execute() {
     if (busy || execWhy) return
     const done = due.filter((x) => x.done).map((x) => x.d.cid)
@@ -608,7 +608,8 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     if (picking && cur) { addSteps(cur, routeTo(cur, id)); setPicking(false); return }
     setSel(id)
     const d = rows.find((x) => startOf(x, now).at === id)
-    if (d) { setSelDiv(d.cid); setTab('orders') } else setTab('orders')
+    if (d) setSelDiv(d.cid)
+    setTab('land')
   }
 
   // ---- the chart's roads and routes ----
@@ -908,7 +909,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
           {account && (myDivs.length > 0 || owed.length > 0 || toResolve.length > 0) && (
             <div className="cqc__hud is-tr">
               {toResolve.length > 0 && (
-                <button type="button" className="cqc__exec is-claim is-fight" disabled={spectating || busy} title={spectating ? 'Read-only: not your account' : 'The battle is due: settle it on chain now'} onClick={() => void resolveFights()}>
+                <button type="button" className="cqc__exec is-claim is-fight" disabled={spectating || busy || data.season.ticking} title={spectating ? 'Read-only: not your account' : data.season.ticking ? 'Payout running on chain · retry in a minute' : 'The battle is due: settle it on chain now'} onClick={() => void resolveFights()}>
                   {busy && pending === 'conq-resolve' ? 'Signing…' : toResolve.length === 1 ? 'Resolve battle' : `Resolve ${toResolve.length} battles`}
                   <small>{toResolve.map((d) => nameAt(d.planet, d.sector)).join(' · ')}</small>
                 </button>
@@ -921,7 +922,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
               {myDivs.length > 0 && (
                 <>
                   <button type="button" className="cqc__exec" disabled={!due.length || busy || !!execWhy} title={execWhy || (sends.length ? `${needDef} DEF${needNan ? ` · ${formatNumber(needNan, needNan < 0.1 ? 3 : 2)} Nanites` : ''}` : undefined)} onClick={() => void execute()}>
-                    {busy && pending === 'conq-plan' ? 'Signing…' : sends.length ? `Execute ${sends.length}` : due.length ? 'Update plans' : 'Nothing due'}
+                    {busy && pending === 'conq-plan' ? 'Signing…' : data.season.ticking && due.length ? 'Payout running' : sends.length ? `Execute ${sends.length}` : due.length ? 'Update plans' : 'Nothing due'}
                     {sends.length > 0 && !(busy && pending === 'conq-plan') && <small>{needDef || needNan ? [needDef ? `${needDef} DEF` : '', needNan ? `${formatNumber(needNan, needNan < 0.1 ? 3 : 2)} Nanites` : ''].filter(Boolean).join(' + ') : 'Free'}</small>}
                   </button>
                   <span className="cqc__chip cqc__clock" title={watching > 0 ? `${watching} waiting to take a land` : 'Next order due'}>
@@ -949,7 +950,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
             <div className="cqc__world" ref={worldRef} role="group" aria-label={`${PLANETS[p].name}: ${places.length} lands`}>
               <canvas ref={cvRef} className="cqc__print" style={cvPos} aria-hidden="true" />
               {!fields && <span className="cqc__loading">Printing the board…</span>}
-              <svg className="cqc__ov" viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} preserveAspectRatio="xMidYMid meet">
+              <svg className={`cqc__ov${cur ? ' has-pick' : ''}`} viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} preserveAspectRatio="xMidYMid meet">
                 <defs>
                   <marker id="cqc-arw" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto"><path d="M0 0 10 5 0 10z" fill={SIDE_COLOR.me} stroke={INK} strokeWidth="1" /></marker>
                 </defs>
@@ -976,9 +977,28 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   </g>
                 )}
 
+                {/* the picked division: a ground ring under it (on the road, or on its land) */}
+                {cur && (() => {
+                  const rd = onRoad.find((x) => x.d.cid === cur.cid)
+                  let gx: number, gy: number
+                  if (rd) { gx = rd.x; gy = rd.y + 12 } else {
+                    const at = startOf(cur, now), pl = at.planet === p ? placeOf(at.at) : undefined
+                    if (!pl) return null
+                    const holds = holderOf(pl.id)?.cid === cur.cid
+                    gx = pl.x + (holds ? (pl.seat ? -36 : -24) : 0); gy = pl.y + (holds ? 14 : 4)
+                  }
+                  return (
+                    <g className="cqc__pickring" transform={`translate(${gx} ${gy})`} aria-hidden="true">
+                      <ellipse className="r0" rx="50" ry="20" />
+                      <ellipse className="r1" rx="40" ry="15" />
+                      <ellipse className="r2" rx="50" ry="20" />
+                    </g>
+                  )
+                })()}
+
                 {/* armies on the road; the picked one last, so it draws on top */}
                 {[...onRoad].sort((r1, r2) => Number(r1.d.cid === focusCid) - Number(r2.d.cid === focusCid)).map(({ d, pts, seg, x, y }) => (
-                  <g key={d.cid} className={`cqc__rt ${focusCid === d.cid ? 'is-focus' : focusCid !== null ? 'is-dim' : ''}`} style={{ ['--c' as string]: SIDE_COLOR[side(d)] }}>
+                  <g key={d.cid} className={`cqc__rt ${focusCid === d.cid ? 'is-focus' : focusCid !== null ? 'is-dim' : ''}${cur?.cid === d.cid ? ' is-pick' : ''}`} style={{ ['--c' as string]: SIDE_COLOR[side(d)] }}>
                     <polyline className="done" points={[...pts.slice(0, seg + 1), { x, y }].map((q) => `${q.x},${q.y}`).join(' ')} />
                     <polyline className="todo" points={[{ x, y }, ...pts.slice(seg + 1)].map((q) => `${q.x},${q.y}`).join(' ')} markerEnd={focusCid === d.cid && d.mine ? 'url(#cqc-arw)' : undefined} />
                     <g transform={`translate(${x} ${y})`}><Army side={side(d)} tier={sizeTier(d)} atk={d.atk} /></g>
@@ -1014,10 +1034,12 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                       <text className="cqc__code" x={pl.seat ? 26 : 12} y={pl.seat ? -18 : -13}>{nameOf(pl)}</text>
                       {h && sd && (
                         <>
+                          <g className={`cqc__gar${cur?.cid === h.cid ? ' is-pick' : ''}`}>
                           <g transform={`translate(${gx} 2)`}><ellipse rx="15" ry="6" cy="13" fill="#000" opacity=".45" /><Cube c={SIDE_COLOR[sd]} s={11} /></g>
                           <g transform={`translate(${gx} 32)`}>
                             <rect x={fd >= 100 ? -19 : -15} y="-11" width={fd >= 100 ? 38 : 30} height="22" rx="11" fill={CREAM} stroke={INK} strokeWidth="2" />
                             <text className="cnt" y="0.5">{kshort(fd)}</text>
+                          </g>
                           </g>
                         </>
                       )}
@@ -1062,13 +1084,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                     </g>
                   )
                 })}
-                {/* picked division standing on a land: a ring around that land */}
-                {(() => {
-                  if (!cur || focusCid === cur.cid) return null
-                  const at = startOf(cur, now)
-                  const pl = at.planet === p ? placeOf(at.at) : undefined
-                  return pl ? <circle className="cqc__stand" cx={pl.x} cy={pl.y} r={pl.seat ? 32 : 20} /> : null
-                })()}
                 {selOutline && selPlace && selPlace.planet === p && (() => {
                   const frame = `M${vb.x} ${vb.y}h${vb.w}v${vb.h}h${-vb.w}Z`
                   return (
@@ -1183,8 +1198,11 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
         <aside className="cqc__dock" aria-live="polite">
           <div className="cqc__tabs" role="tablist">
             <button type="button" role="tab" aria-selected={view === 'orders'} className={view === 'orders' ? 'is-on' : ''} onClick={() => setTab('orders')}>Orders</button>
+            <button type="button" role="tab" aria-selected={view === 'land'} className={view === 'land' ? 'is-on' : ''} onClick={() => setTab('land')}>Land{selPlace && <b className="cqc__landtag">{nameOf(selPlace)}</b>}</button>
             <button type="button" role="tab" aria-selected={view === 'incoming'} className={view === 'incoming' ? 'is-on' : ''} onClick={() => setTab('incoming')}>Incoming{incoming.length > 0 && <b className="cqc__inc">{incoming.length}</b>}</button>
           </div>
+
+          {view === 'land' && (landCard || <p className="cqc__empty">Pick a land on the board.</p>)}
 
           {view === 'incoming' && (
             <div className="cqc__incoming">
@@ -1333,8 +1351,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
               ) : (
                 <p className="cqc__empty">{!account ? 'Connect a wallet to plan orders.' : selDiv === -1 && rows.length ? 'No division selected. Pick one in the list or on the board.' : `No division of yours on ${PLANETS[p].name}.`}</p>
               )}
-
-              {landCard}
 
               {account && open && free.length > 0 && (
                 <details className="cqc__enrol" open={!rows.length}>
