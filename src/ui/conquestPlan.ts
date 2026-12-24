@@ -55,7 +55,14 @@ export interface Planned {
   holder: Holder | null
 }
 
-export const roadMinutes = (move: number) => 120 + Math.floor((17 * move) / 100)
+/**
+ * Minutes a move takes: it grows with the length of the road on the chart (places' x, y) and a little
+ * with the division's move cost. Fitted to season 3 moves on chain (within a minute): one road of
+ * 276 units at move 20 took 89 min, three roads of 651 units took 186 min.
+ */
+export const travelMinutes = (dist: number, move: number) => Math.round(14.3 + 0.2586 * dist + 0.17 * move)
+/** Length of a path through places of one planet, in chart units. */
+export const pathLength = (pts: { x: number; y: number }[]) => pts.slice(1).reduce((s, q, i) => s + Math.hypot(q.x - pts[i].x, q.y - pts[i].y), 0)
 export const JUMP_MINUTES = 24 * 60
 
 export function fight(att: { atk: number; def: number; left: number }, ho: Holder) {
@@ -91,7 +98,7 @@ export function startOf(d: PlanDiv, now: number) {
  * Lays a plan out in time and checks each step against the board as it is now: holders are today's,
  * fights use the contract's exchange, integrity carries from fight to fight.
  */
-export function schedule(d: PlanDiv, plan: Step[], now: number, ctx: { portOf: (planet: number) => number; holderAt: (planet: number, place: number) => Holder | null; team: string; capOf: (planet: number, place: number) => number }): Planned[] {
+export function schedule(d: PlanDiv, plan: Step[], now: number, ctx: { portOf: (planet: number) => number; dist: (planet: number, from: number, to: number) => number; holderAt: (planet: number, place: number) => Holder | null; team: string; capOf: (planet: number, place: number) => number }): Planned[] {
   let { planet, at, t } = startOf(d, now)
   let left = d.left
   let stop = false
@@ -104,7 +111,7 @@ export function schedule(d: PlanDiv, plan: Step[], now: number, ctx: { portOf: (
     if (step.k === 'move') {
       const jump = step.planet !== planet
       if (jump && at !== ctx.portOf(planet)) { r.ok = false; r.why = 'jumps leave from a spaceport' }
-      r.end = t + (jump ? JUMP_MINUTES : roadMinutes(d.move)) * 60000
+      r.end = t + (jump ? JUMP_MINUTES : travelMinutes(ctx.dist(planet, at, step.to), d.move)) * 60000
       planet = step.planet; at = step.to; t = r.end
       r.planet = planet; r.at = at
     } else if (step.k === 'repair') {

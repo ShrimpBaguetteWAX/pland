@@ -629,3 +629,23 @@ html.cqc-full .cqc__tl[open] .cqc__lanes { max-height: 30vh; overflow-y: auto; }
   cursor: pointer;
 }
 .cqc__names.is-on { border-color: var(--me); color: var(--me); }
+.cqc__route .mk path { fill: inherit; stroke: #05080c; stroke-width: 2.2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.cqc__mkhit { position: absolute; z-index: 5; width: 30px; height: 30px; transform: translate(-50%, -50%); border-radius: 50%; cursor: default; outline: none; }
+.cqc__mktip {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 4px);
+  transform: translateX(-50%);
+  display: none;
+  padding: 5px 8px;
+  border: 1.5px solid var(--sc);
+  background: #0d1117;
+  color: var(--chrome);
+  font-family: var(--data);
+  font-weight: 600;
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.cqc__mktip b { display: block; color: var(--sc); font-family: var(--display); font-weight: 700; font-size: 11.5px; letter-spacing: 0.06em; text-transform: uppercase; }
+.cqc__mkhit:hover .cqc__mktip, .cqc__mkhit:focus-visible .cqc__mktip { display: block; }

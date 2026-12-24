@@ -7,7 +7,7 @@ import { queryClient } from '@/data/queryClient'
 import { formatNumber } from '@/lib/format'
 import { useTransaction } from '@/wallet/useTransaction'
 
-import { OUTCOME, roadMinutes, route, schedule, startOf, usePlans, type Holder, type PlanDiv, type Planned, type Step } from './conquestPlan'
+import { OUTCOME, pathLength, route, travelMinutes, schedule, startOf, usePlans, type Holder, type PlanDiv, type Planned, type Step } from './conquestPlan'
 
 import '../styles/conquest-chart.css'
 
@@ -38,6 +38,16 @@ const GROUND: [string, string][] = [
   ['#22100a', '#c85f2c'],
   ['#1d1b0e', '#bba65e']
 ]
+/** Divisions on the way: a shape per side (yours an arrowhead, allies a curved dart, others a kite), drawn bigger the stronger they are. */
+const MARK_SHAPE: Record<string, string> = {
+  me: 'M-13 -12 15 0 -13 12 -6 0z',
+  us: 'M-12 -11 Q6 -12 16 0 Q6 12 -12 11 L-5 0z',
+  foe: 'M-13 0 -1 -12 17 0 -1 12z',
+  solo: 'M-13 0 -1 -12 17 0 -1 12z'
+}
+/** Four sizes by ATK + DEF: under 200, under 1 000, under 3 000, above. */
+const sizeTier = (d: { atk: number; def: number }) => { const s = d.atk + d.def; return s < 200 ? 0 : s < 1000 ? 1 : s < 3000 ? 2 : 3 }
+const MARK_SCALE = [1.05, 1.4, 1.8, 2.3]
 const SIDE_COLOR: Record<string, string> = { me: '#FFC940', us: '#2FBCD8', foe: '#F0473C', solo: '#8C99A6' }
 const n0 = (v: number) => formatNumber(v, 0)
 const fmtMin = (m: number) => (m <= 0 ? 'now' : m < 60 ? `${m} m` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} m`)
@@ -317,7 +327,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     const gauge = (d.atk + d.def) * 20
     return { cid: d.cid, owner: d.owner, team: allyOf.get(d.owner) || d.owner, atk: d.atk, def: d.def, fort: s.fort, left: Math.max(0, gauge - (wear.data?.get(`${d.owner}:${d.id}`) ?? 0)) }
   }
-  const ctx = { portOf, holderAt, team: myAlly || account, capOf: (pi: number, id: number) => placeAt(pi, id)?.cap ?? 0 }
+  const ctx = { portOf, holderAt, dist: (pi: number, a: number, b: number) => { const x = placeAt(pi, a), y = placeAt(pi, b); return x && y ? Math.hypot(x.x - y.x, x.y - y.y) : 0 }, team: myAlly || account, capOf: (pi: number, id: number) => placeAt(pi, id)?.cap ?? 0 }
   const sched = new Map(myDivs.map((d) => [d.cid, schedule(d, plans[d.cid] ?? [], now, ctx)]))
   const ready = (d: PlanDiv) => (d.state === 2 ? (d.arriveAt ?? Infinity) <= now : [0, 1, 5].includes(d.state))
   /** The first step of each division that can go now: an action to send, or a step that is already done. */
@@ -463,10 +473,13 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     const ids = [d.sector, ...route(data.places, p, d.sector, d.toSector)]
     const pts = ids.map((id) => placeOf(id)).filter((x): x is CqPlace => !!x)
     if (pts.length < 2) return []
-    const total = (pts.length - 1) * roadMinutes(d.move) * 60000
+    const lens = pts.slice(1).map((q, i) => Math.hypot(q.x - pts[i].x, q.y - pts[i].y))
+    const total = travelMinutes(pathLength(pts), d.move) * 60000
     const f = d.arriveAt ? Math.min(1, Math.max(0, 1 - (d.arriveAt - now) / total)) : 0
-    const seg = Math.min(pts.length - 2, Math.floor(f * (pts.length - 1)))
-    const g = f * (pts.length - 1) - seg
+    // where along the path, by length
+    let rest = f * lens.reduce((s, v) => s + v, 0), seg = 0
+    while (seg < lens.length - 1 && rest > lens[seg]) { rest -= lens[seg]; seg++ }
+    const g = lens[seg] ? Math.min(1, rest / lens[seg]) : 0
     const s0 = pts[seg], s1 = pts[seg + 1]
     const x = s0.x + (s1.x - s0.x) * g, y = s0.y + (s1.y - s0.y) * g
     return [{ d, pts, seg, x, y, f, ang: (Math.atan2(s1.y - s0.y, s1.x - s0.x) * 180) / Math.PI }]
@@ -605,8 +618,8 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                     const from = i === 0 ? { ...q, x, y } : q
                     return chevrons(from as CqPlace, arr[i + 1], i === 0 ? 2 : 3).map((c, j) => <path key={`${i}-${j}`} transform={`translate(${c.x} ${c.y}) rotate(${c.ang})`} d="M-6 -8 4 0 -6 8" />)
                   })}
-                  <g className="mk" transform={`translate(${x} ${y}) rotate(${ang})`} fill={SIDE_COLOR[side(d)]}>
-                    <path d="M-18 -17 21 0 -18 17 -9 0z" />
+                  <g className="mk" transform={`translate(${x} ${y}) rotate(${ang}) scale(${MARK_SCALE[sizeTier(d)]})`} fill={SIDE_COLOR[side(d)]}>
+                    <path d={MARK_SHAPE[side(d)]} />
                   </g>
                 </g>
               ))}
@@ -640,6 +653,14 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
 
             {onRoad.filter((r) => r.d.mine || side(r.d) === 'us').map(({ d, x, y }) => (
               <span key={d.cid} className={`cqc__eta ${d.mine ? 'is-me' : ''}`} style={pct({ x, y })} title={`${label(d)} · arrives ${hm(d.arriveAt ?? now)}`}>{fmtMin(minutesTo(d))}</span>
+            ))}
+            {onRoad.map(({ d, x, y }) => (
+              <span key={d.cid} className="cqc__mkhit" style={pct({ x, y })} tabIndex={0} aria-label={`${label(d)} on the way to ${nameOf(placeOf(d.toSector)!)}`}>
+                <span className="cqc__mktip" style={{ ['--sc' as string]: SIDE_COLOR[side(d)] }}>
+                  <b>{label(d)} → {nameOf(placeOf(d.toSector)!)}</b>
+                  {n0(d.atk)} ATK · {n0(d.def)} DEF · {fmtMin(minutesTo(d))}
+                </span>
+              </span>
             ))}
             <button type="button" className={`cqc__names ${names ? 'is-on' : ''}`} aria-pressed={names} onClick={toggleNames}>Names</button>
             {places.map((pl) => {
