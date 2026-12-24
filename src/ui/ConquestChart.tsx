@@ -680,7 +680,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   <button
                     type="button"
                     className="cqc__mark"
-                    aria-label={`${nameOf(pl)}, ${fullNameOf(pl)}, ${SECTOR_KINDS[pl.hall].kind}${h ? `, held by ${label(h)}` : ''}`}
+                    aria-label={`${nameOf(pl)}, ${fullNameOf(pl)}, ${SECTOR_KINDS[pl.hall].kind}${n ? `, ${n} ${n === 1 ? 'division' : 'divisions'} here` : ''}${h ? `, held by ${label(h)}` : ''}`}
                     aria-pressed={sel === pl.id}
                     onClick={() => pick(pl.id)}
                     onMouseEnter={() => setHover(pl.id)}
@@ -689,10 +689,15 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                     onBlur={() => setHover((x) => (x === pl.id ? null : x))}
                   >
                     <b className="cqc__code" aria-hidden="true">{nameOf(pl)}</b>
-                    {n > 0 && <span className={`cqc__count ${mineHere ? 'is-me' : ''}`}>+{n}</span>}
-                    {h?.down && <span className="cqc__zero">0</span>}
-                    {h && !h.mine && <span className="cqc__tag">{h.ally || '—'}</span>}
                   </button>
+                  {n > 0 && (
+                    <span className={`cqc__pips ${mineHere ? 'is-me' : ''}`} aria-hidden="true">
+                      {Array.from({ length: Math.min(n, 4) }, (_, k) => <i key={k} />)}
+                      {n > 4 && <em>+</em>}
+                    </span>
+                  )}
+                  {h?.down && <span className="cqc__zero">0</span>}
+                  {h && !h.mine && <span className="cqc__tag">{h.ally || '—'}</span>}
                   {reach.has(pl.id) && <span className={`cqc__mv c-${reach.get(pl.id)!.res}`} style={{ ['--d' as string]: `${reachIds.indexOf(pl.id) * 70}ms` }}>{reach.get(pl.id)!.label}</span>}
                   {h && !reach.has(pl.id) && (() => {
                     const fd = Math.floor(h.def * (1 + 0.1 * fortOf(pl.id)))
@@ -711,6 +716,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                         {SECTOR_KINDS[pl.hall].kind}
                         {pr ? ` · ${formatNumber(pr.amount, pr.amount < 1 ? 3 : 2)} ${TOKEN_NAME[pr.tok]}` : ''}
                         {h && !pl.seat ? ` · ${label(h)}` : ''}
+                        {n > 0 && hover === pl.id ? ` · ${n} ${n === 1 ? 'division' : 'divisions'} here` : ''}
                         {reach.has(pl.id) ? ` · arrives ${hm(reach.get(pl.id)!.arrive)} · 1 DEF` : ''}
                       </small>
                     </span>

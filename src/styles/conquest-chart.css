@@ -659,3 +659,27 @@ html.cqc-full .cqc__tl[open] .cqc__lanes { max-height: 30vh; overflow-y: auto; }
 .cqc__pin.is-seat:not([class*='held-']) .cqc__code { color: #0b0f14; }
 .cqc__pin.is-sel .cqc__mark { box-shadow: inset 0 0 0 3px var(--cyan-hi), inset 0 0 0 4px var(--void); }
 .cqc__plate { border-left-color: var(--pin); }
+
+/* divisions at a place: pips under the pin (a + past four), the exact count on hover; tag above the pin */
+.cqc__pips {
+  position: absolute;
+  z-index: 2;
+  left: calc(var(--m) / 2);
+  top: calc(50% + var(--m) / 2 + 3px);
+  transform: translateX(-50%);
+  display: flex;
+  gap: calc(var(--m) * 0.1);
+  align-items: center;
+  pointer-events: none;
+}
+.cqc__pips i { display: block; width: calc(var(--m) * 0.2); height: calc(var(--m) * 0.2); background: var(--chrome); box-shadow: 0 0 0 1.5px var(--void); }
+.cqc__pips.is-me i { background: var(--me); }
+.cqc__pips em { font-style: normal; font-family: var(--data); font-weight: 800; font-size: calc(var(--m) * 0.36); line-height: 1; color: var(--chrome); }
+.cqc__pin > .cqc__tag { left: calc(var(--m) / 2); top: auto; bottom: calc(50% + var(--m) / 2 + 2px); transform: translateX(-50%); font-size: calc(var(--m) * 0.3); pointer-events: none; z-index: 2; }
+.cqc__pin > .cqc__zero { left: calc(var(--m) - 3px); right: auto; top: calc(50% - var(--m) / 2 - 6px); bottom: auto; font-size: calc(var(--m) * 0.32); box-shadow: 0 0 0 1.5px var(--void); pointer-events: none; z-index: 2; }
+.cqc__pin:has(> .cqc__pips) .cqc__str,
+.cqc__pin:has(> .cqc__pips) .cqc__mv { top: calc(50% + var(--m) * 0.7 + 8px); }
+.cqc__pin.is-up:has(> .cqc__tag) .cqc__str { top: auto; bottom: calc(50% + var(--m) * 0.95 + 4px); }
+.cqc__pin.is-left > .cqc__pips,
+.cqc__pin.is-left > .cqc__tag { left: auto; right: calc(var(--m) / 2); transform: translateX(50%); }
+.cqc__pin.is-left > .cqc__zero { left: auto; right: -6px; }
