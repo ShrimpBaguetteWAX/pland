@@ -56,6 +56,7 @@ const MARK_SCALE = [1.05, 1.4, 1.8, 2.3]
 const CODE_LETTER = 'AJRUXYZ'
 const HALL_COLOR = ['#EEF3F6', '#C98A5E', '#8FB8DE', '#3CCF95', '#FF6A3D', '#B48CF2', '#E58AA0']
 const codeOf = (all: CqPlace[], pl: CqPlace) => `${CODE_LETTER[pl.hall]}${pl.seat ? 0 : all.filter((x) => x.planet === pl.planet && x.hall === pl.hall && !x.seat && x.id <= pl.id).length}`
+const SIDE3 = ['me', 'us', 'foe'] as const
 const SIDE_COLOR: Record<string, string> = { me: '#FFC940', us: '#2FBCD8', foe: '#F0473C', solo: '#8C99A6' }
 const n0 = (v: number) => formatNumber(v, 0)
 const fmtMin = (m: number) => (m <= 0 ? 'now' : m < 60 ? `${m} m` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} m`)
@@ -134,6 +135,15 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const { run, runSequence, pending } = useTransaction()
   const now = useNow(1000)
   const [planet, setPlanet] = useState<number | null>(null)
+  const [pmOpen, setPmOpen] = useState(false)
+  useEffect(() => {
+    if (!pmOpen) return
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setPmOpen(false) }
+    const down = (e: PointerEvent) => { if (!(e.target as Element).closest?.('.cqc__pm')) setPmOpen(false) }
+    window.addEventListener('keydown', key)
+    window.addEventListener('pointerdown', down)
+    return () => { window.removeEventListener('keydown', key); window.removeEventListener('pointerdown', down) }
+  }, [pmOpen])
   const [sel, setSel] = useState<number>(0)
   const [tab, setTab] = useState<'orders' | 'place' | null>(null)
   // Full screen (desktop): hides the site's top bar and menu; also asks the browser for full screen.
@@ -282,6 +292,19 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
     return { sd, held, on, pays, seats: held.filter((pl) => pl.seat).map(nameOf), tags }
   })
   const anyHeld = control.some((c) => c.held.length > 0)
+  /** Per planet: lands held and divisions there or on the way, for you, your alliance and everyone else. */
+  const planetSums = PLANETS.map((_, i) => {
+    const who = (o: string) => (o === account ? 0 : myAlly && allyOf.get(o) === myAlly ? 1 : 2)
+    const lands = [0, 0, 0], divsN = [0, 0, 0]
+    for (const sc of data.sectors) {
+      if (sc.planet !== i || !sc.holder) continue
+      const d = data.divisions.find((x) => x.cid === sc.holder)
+      if (d) lands[who(d.owner)]++
+    }
+    for (const d of data.divisions) if (d.planet === i || (d.state === 2 && d.toPlanet === i)) divsN[who(d.owner)]++
+    return { lands, divs: divsN, total: data.places.filter((x) => x.planet === i).length || 40 }
+  })
+  const pickPlanet = (i: number) => { setPlanet(i); setSel(data.places.find((x) => x.planet === i && x.hall === 0)?.id ?? 0); setPicking(false); setPmOpen(false) }
   const ctrlName = { me: 'You', us: myAlly ? `${myAlly} · your alliance` : 'Your alliance', foe: 'Other alliances', solo: 'No alliance' }
   const kshort = (v: number) => (v >= 10000 ? `${Math.round(v / 1000)}k` : v >= 1000 ? `${(v / 1000).toFixed(1).replace('.0', '')}k` : String(v))
 
@@ -537,19 +560,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
         <button type="button" className="cqc__ghost cqc__fullbtn" aria-pressed={full} title={full ? 'Back to the site (Esc)' : 'Hide the site menu and fill the screen'} onClick={() => setFull(!full)}>{full ? 'Exit full screen' : 'Full screen'}</button>
       </header>
 
-      <nav className="cqc__planets" aria-label="Planets">
-        {PLANETS.map((pl, i) => {
-          const mine = data.divisions.filter((d) => d.owner === account && (d.planet === i || (d.state === 2 && d.toPlanet === i))).length
-          const foes = data.divisions.filter((d) => d.owner !== account && (d.planet === i || (d.state === 2 && d.toPlanet === i))).length
-          return (
-            <button key={pl.key} type="button" className={i === p ? 'is-on' : ''} style={{ ['--pc' as string]: ACCENT[i] }} aria-pressed={i === p} onClick={() => { setPlanet(i); setSel(data.places.find((x) => x.planet === i && x.hall === 0)?.id ?? 0); setPicking(false) }}>
-              <b>{pl.name}</b>
-              <small>{mine} mine · {foes} others</small>
-            </button>
-          )
-        })}
-      </nav>
-
 
       {anyHeld && (
         <div className="cqc__ctrl" aria-label={`Control of ${PLANETS[p].name}`}>
@@ -586,6 +596,34 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
         <div className="cqc__scroll">
           <div className="cqc__chart" role="group" aria-label={`${PLANETS[p].name}: 40 places`}>
             <Terrain planet={p} />
+            <div className="cqc__tl">
+              <div className="cqc__pm">
+                <button type="button" className="cqc__pp" style={{ ['--pc' as string]: ACCENT[p] }} aria-expanded={pmOpen} aria-haspopup="listbox" title="Every planet" onClick={() => setPmOpen(!pmOpen)}>
+                  <b>{PLANETS[p].name}</b>
+                  <span className="cqc__ppn" aria-label="Lands held: you, alliance, others">
+                    {planetSums[p].lands.map((v, k) => v > 0 && <span key={k} className={SIDE3[k]}>{v}</span>)}
+                  </span>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+                </button>
+                {pmOpen && (
+                  <div className="cqc__pl" role="listbox" aria-label="Planet">
+                    <div className="cqc__plh is-g"><span /><span>Lands</span><span>Divisions</span></div>
+                    <div className="cqc__plh"><span>Planet</span>{[0, 1].map((g) => ['You', 'Ally', 'Foe'].map((l, k) => <span key={g + l} className={SIDE3[k]}>{l}</span>))}</div>
+                    {PLANETS.map((pl, i) => {
+                      const sm = planetSums[i]
+                      return (
+                        <button key={pl.key} type="button" role="option" aria-selected={i === p} className={`cqc__plr ${i === p ? 'is-on' : ''}`} style={{ ['--pc' as string]: ACCENT[i] }} onClick={() => pickPlanet(i)}>
+                          <span className="cqc__pln">
+                            <span>{pl.name}</span>
+                            <span className="cqc__plbar">{sm.lands.map((v, k) => <i key={k} className={SIDE3[k]} style={{ width: `${(v / sm.total) * 100}%` }} />)}</span>
+                          </span>
+                          {[...sm.lands, ...sm.divs].map((v, k) => <span key={k} className={`${SIDE3[k % 3]} ${v ? '' : 'is-z'}`}>{v || '–'}</span>)}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
             {!ended && (
               <div className="cqc__paytag" aria-label="Next payout">
                 <span>{notYet ? 'First payout' : 'Next payout'}</span>
@@ -593,6 +631,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                 <em className={amounts(paySums.me).length ? '' : 'is-none'}>{amounts(paySums.me).length ? amounts(paySums.me).map((a) => `${formatNumber(a.v, a.v < 1 ? 3 : 2)} ${a.tok}`).join(' + ') : 'nothing yet'}</em>
               </div>
             )}
+            </div>
             <svg className="cqc__over" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
               {(['me', 'us', 'foe', 'solo'] as Side[]).map((sd) => (
                 <g key={sd} fill={SIDE_COLOR[sd]} opacity="0.2">
