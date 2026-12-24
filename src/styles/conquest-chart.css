@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Saira:wdth,wght@50..125,500..800&family=Barlow:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Inter:wght@400;500;600&family=Saira:wdth,wght@50..125,500..800&family=Barlow:wght@400;500;600&family=JetBrains+Mono:wght@500;600;700&display=swap');
 
 /*
  * The 40-place Conquest chart, in Planetary Defense's own visual language: their colour tokens
@@ -781,3 +781,134 @@ html.cqc-full .cqc__tl[open] .cqc__lanes { max-height: 30vh; overflow-y: auto; }
 html.cqc-hidebars .top { transform: translateY(-100%); }
 html.cqc-hidebars .mnav { transform: translateY(110%); }
 @media (prefers-reduced-motion: reduce) { .top, .mnav { transition: none; } }
+
+/* =====================================================================================
+ * Polish layer: same layout, finished look. Rajdhani for display, Inter for sentences,
+ * JetBrains Mono for figures; blue-steel neutrals; every floating plate one recipe
+ * (dark fill, 1px line, hard 2px ledge, no blur); topographic ground, rulers, brackets.
+ * ===================================================================================== */
+.cqc {
+  --void: #06090d;
+  --hull: #0b1016;
+  --plate: #10161e;
+  --plate-hi: #141c26;
+  --line: #1b2631;
+  --line-hi: #26354a;
+  --steel-100: #b4c0cc;
+  --steel-300: #8693a1;
+  --steel-500: #5e6b79;
+  --us: #3fc1dd;
+  --ok: #4fc79a;
+  --amber: #f2b84b;
+  --display: 'Rajdhani', 'Saira', system-ui, sans-serif;
+  --text: 'Inter', 'Barlow', system-ui, sans-serif;
+  --ledge: 0 2px 0 #000;
+  --glass: rgba(9, 12, 17, 0.92);
+  font-size: 13px;
+}
+.cqc__stage { border-color: var(--line-hi); box-shadow: 0 3px 0 #000; }
+
+/* map frame: rulers along the top and left edge, corner brackets at the bottom */
+.cqc__rul { position: absolute; z-index: 4; display: flex; justify-content: space-between; color: var(--steel-500); font-family: var(--data); font-weight: 500; font-size: clamp(7px, 0.62cqw, 9px); pointer-events: none; background: color-mix(in srgb, var(--void) 78%, transparent); }
+.cqc__rul.is-t { left: 0; right: 0; top: 0; height: 18px; align-items: center; padding: 0 6px 0 30px; border-bottom: 1px solid var(--line); }
+.cqc__rul.is-l { left: 0; top: 18px; bottom: 0; width: 26px; flex-direction: column; align-items: center; padding: 6px 0; border-right: 1px solid var(--line); }
+.cqc__chart::before, .cqc__chart::after { content: ''; position: absolute; z-index: 4; bottom: 8px; width: 22px; height: 22px; border: 2px solid var(--steel-300); pointer-events: none; }
+.cqc__chart::before { left: 34px; border-right: 0; border-top: 0; }
+.cqc__chart::after { right: 8px; border-left: 0; border-top: 0; }
+.cqc__tlg { left: 36px; top: 28px; }
+.cqc__tr { top: 28px; }
+
+/* roads: finer dotted lines that turn solid in the holder's colour */
+.cqc__road-under { stroke-width: 6; stroke-opacity: 0.55; }
+.cqc__road { stroke-width: 2.4; stroke-opacity: 0.38; stroke-dasharray: 2 8; }
+.cqc__road.is-me, .cqc__road.is-us, .cqc__road.is-foe, .cqc__road.is-solo { stroke-width: 3; }
+
+/* pins: sector rim, darker inner ledge; holder colour fills; seats solid */
+.cqc__mark { background: #0a0e13; clip-path: polygon(25% 0, 100% 0, 100% 75%, 75% 100%, 0 100%, 0 25%); box-shadow: inset 0 0 0 1.5px var(--pin), inset 0 0 0 3px #0a0e13, inset 0 -3px 0 3px color-mix(in srgb, var(--pin) 18%, #0a0e13); }
+.cqc__code { font-weight: 700; letter-spacing: -0.02em; }
+.cqc__pin[class*='held-'] .cqc__mark { background: color-mix(in srgb, var(--ring) 22%, #0a0e13); box-shadow: inset 0 0 0 2.5px var(--ring), inset 0 0 0 4px #0a0e13; }
+.cqc__pin.is-seat:not([class*='held-']) .cqc__mark { background: var(--pin); box-shadow: inset 0 -4px 0 color-mix(in srgb, #000 30%, var(--pin)); }
+.cqc__pin.is-seat[class*='held-'] .cqc__mark { background: var(--pin); box-shadow: inset 0 0 0 3px var(--ring), inset 0 0 0 5px #0a0e13; }
+.cqc__pin.is-seat[class*='held-'] .cqc__code { color: #0b0f14; }
+.cqc__pin.is-sel .cqc__mark { box-shadow: inset 0 0 0 2.5px var(--me), inset 0 0 0 4px #0a0e13; }
+.cqc__pin.is-target .cqc__mark { box-shadow: inset 0 0 0 2.5px var(--ok), inset 0 0 0 4px #0a0e13; }
+.cqc__pin > .cqc__tag { font-family: var(--display); font-weight: 700; letter-spacing: 0.06em; padding: 0 4px; }
+.cqc__pips i { box-shadow: 0 0 0 1.5px #000; }
+.cqc__plate { background: rgba(8, 11, 15, 0.9); border-left-width: 2px; box-shadow: var(--ledge); clip-path: none; }
+.cqc__plate b { font-family: var(--display); font-weight: 700; letter-spacing: 0.12em; }
+.cqc__plate small { color: var(--steel-300); font-family: var(--data); font-weight: 500; }
+
+/* move chips */
+.cqc__mv { background: #0a0e13; border: 0; border-left: 3px solid var(--sc); font-family: var(--display) !important; font-weight: 700; letter-spacing: 0.08em; box-shadow: var(--ledge); clip-path: none; }
+.cqc__mv.c-ko { background: var(--ok); color: #04210f; }
+
+/* floating plates: one recipe */
+.cqc__pp, .cqc__tlg .cqc__paytag, .cqc__season, .cqc__ic, .cqc__tr .cqc__names, .cqc__hold, .cqc__cmd, .cqc__eta, .cqc__mktip { background: var(--glass); border: 1px solid var(--line-hi); box-shadow: var(--ledge); }
+.cqc__pp, .cqc__tlg .cqc__paytag, .cqc__season, .cqc__ic, .cqc__tr .cqc__names { height: 32px; }
+.cqc__ic { width: 32px; }
+.cqc__pp { border-left: 3px solid var(--pc); }
+.cqc__pp b { font-family: var(--display); font-weight: 700; font-size: 13px; letter-spacing: 0.16em; }
+.cqc__tlg .cqc__paytag { border-left: 3px solid var(--me); }
+.cqc__paytag span, .cqc__cmd .cqc__due span { font-family: var(--display); font-weight: 600; font-size: 9.5px; letter-spacing: 0.2em; }
+.cqc__season { font-weight: 600; font-size: 12px; color: var(--steel-100); }
+.cqc__tr .cqc__names { font-family: var(--display) !important; font-weight: 700; font-size: 10.5px; letter-spacing: 0.18em; }
+.cqc__tr .cqc__names.is-on { border-color: color-mix(in srgb, var(--me) 55%, var(--line-hi)); }
+.cqc__hold { padding: 8px 10px 7px; }
+.cqc__sbar { height: 6px; }
+.cqc__skeys { font-family: var(--display); font-weight: 600; letter-spacing: 0.1em; }
+.cqc__pl { background: var(--hull); border-color: var(--line-hi); box-shadow: var(--ledge); }
+.cqc__plh, .cqc__pln { font-family: var(--display); }
+
+/* command bar: gold pressed key */
+.cqc__cmd { gap: 12px; padding: 5px 8px 5px 5px; bottom: 16px; }
+.cqc__cmd .cqc__execgo { height: 34px; min-height: 34px; padding: 0 14px 0 12px; background: var(--me); color: #1f1600; font-family: var(--display) !important; font-weight: 700; font-size: 12px; letter-spacing: 0.16em; box-shadow: inset 0 -3px 0 #b8891c; }
+.cqc__cmd .cqc__execgo:disabled { background: transparent; color: var(--steel-500); box-shadow: inset 0 0 0 1px var(--line-hi); opacity: 1; }
+.cqc__cmd .cqc__claim { box-shadow: inset 0 -3px 0 #b8891c; font-family: var(--display) !important; font-weight: 700; letter-spacing: 0.14em; }
+.cqc__cmd .cqc__due b { font-size: 15px; }
+.cqc__cmd .cqc__auto { font-family: var(--display); font-weight: 700; letter-spacing: 0.16em; }
+.cqc__cmd .cqc__auto i { width: 28px; }
+.cqc__cmd .cqc__auto input:checked + i::after { left: 15px; }
+
+/* dock */
+.cqc__dock { background: var(--hull); border-left-color: var(--line-hi); }
+.cqc__tabs { border-bottom-color: var(--line-hi); }
+.cqc__tabs button { min-height: 40px; font-weight: 700; font-size: 11px; letter-spacing: 0.18em; }
+.cqc__tabs button.is-on { background: var(--plate); border-bottom-color: var(--me); }
+.cqc__tools.is-top { background: var(--plate); border-bottom-color: var(--line-hi); }
+.cqc__tools button { gap: 4px; min-height: 48px; padding: 9px 0 7px; border-right-color: var(--line); color: var(--steel-100); font-family: var(--display) !important; font-weight: 700; font-size: 9.5px; letter-spacing: 0.16em; }
+.cqc__tools button svg { width: 15px; height: 15px; stroke-linecap: square; stroke-linejoin: miter; }
+.cqc__tools button:hover { background: var(--plate-hi); }
+.cqc__tools button.is-on { background: var(--me); color: #1f1600; box-shadow: inset 0 -3px 0 #b8891c; }
+.cqc__dfil { gap: 4px; padding: 8px 10px; }
+.cqc__dfil button { font-weight: 700; letter-spacing: 0.14em; }
+.cqc__dfil button.is-on { border-color: var(--line-hi); }
+.cqc__lh, .cqc__divs button { grid-template-columns: 6px minmax(0, 1fr) minmax(0, 1fr) 64px 28px 54px; gap: 8px; }
+.cqc__lh { display: grid; flex: none; align-items: center; height: 24px; padding: 0 12px 0 12px; color: var(--steel-500); font-family: var(--display); font-weight: 600; font-size: 9px; letter-spacing: 0.2em; text-transform: uppercase; }
+.cqc__lh span:last-child { text-align: right; }
+.cqc__divs { padding-top: 0; border-bottom-color: var(--line-hi); }
+.cqc__divs li:nth-child(even) button:not(.is-on):not(.is-here) { background: rgba(255, 255, 255, 0.015); }
+.cqc__divs button { height: 32px; font-size: 12px; }
+.cqc__divs button.is-on { background: color-mix(in srgb, var(--me) 8%, transparent); }
+.cqc__sv svg { display: none; }
+.cqc__seg { display: grid; grid-template-columns: repeat(10, 1fr); gap: 1.5px; height: 7px; }
+.cqc__seg i { background: var(--line); }
+.cqc__seg i.on { background: var(--ok); }
+.cqc__seg.mid i.on { background: var(--amber); }
+.cqc__seg.low i.on { background: var(--alert); }
+.cqc__dp { color: var(--steel-300); }
+.cqc__de { color: var(--us); font-size: 11px; }
+.cqc__ph { padding: 12px 12px 10px; border-bottom: 1px solid var(--line); }
+.cqc__kk { font-size: 9.5px; letter-spacing: 0.2em; }
+.cqc__ph b { font-size: 20px; letter-spacing: 0.06em; }
+.cqc__rail { padding: 6px 0 8px; }
+.cqc__rail li { grid-template-columns: 28px minmax(0, 1fr) auto 22px; min-height: 38px; padding: 0 10px 0 12px; }
+.cqc__rail li::before { left: 25px; background: var(--line-hi); }
+.cqc__nd { width: 26px; height: 26px; background: var(--plate); box-shadow: inset 0 0 0 1px var(--line-hi); }
+.cqc__nd svg { stroke-linecap: square; stroke-linejoin: miter; }
+.cqc__rail li.is-now .cqc__nd { box-shadow: inset 0 -2px 0 #b8891c; }
+.cqc__tx b { font-weight: 600; font-size: 12.5px; }
+.cqc__tg { font-family: var(--display); font-weight: 700; letter-spacing: 0.12em; }
+.cqc__rail time { color: var(--steel-300); font-size: 11px; }
+.cqc__sum { background: var(--plate); border-top-color: var(--line); }
+.cqc__lnk { color: var(--foe); font-weight: 700; letter-spacing: 0.16em; }
+.cqc__grp li { background: var(--plate); }

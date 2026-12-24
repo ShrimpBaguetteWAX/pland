@@ -102,19 +102,36 @@ function useNow(ms: number) {
 }
 
 /** The relief: drawn once per planet in its own layer, so ticking clocks never repaint it. */
+/** Topographic contour rings for a planet's ground: a few hills, each a stack of wobbly rings (fixed per planet). */
+function contours(planet: number): string[] {
+  let seed = planet * 977 + 11
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const out: string[] = []
+  for (let k = 0; k < 9; k++) {
+    const cx = rnd() * W, cy = rnd() * H, ph = rnd() * 6
+    for (let r = 60; r < 420; r += 46) {
+      const pts: string[] = []
+      for (let a = 0; a <= 40; a++) {
+        const th = (a / 40) * Math.PI * 2
+        const rr = r * (1 + 0.18 * Math.sin(th * 3 + ph) + 0.08 * Math.cos(th * 5 + ph * 2))
+        pts.push(`${(cx + Math.cos(th) * rr).toFixed(0)},${(cy + Math.sin(th) * rr * 0.72).toFixed(0)}`)
+      }
+      out.push(pts.join(' '))
+    }
+  }
+  return out
+}
+
 const Terrain = memo(function Terrain({ planet }: { planet: number }) {
   const [base, lit] = GROUND[planet]
   const id = `cqt-${planet}`
   return (
     <svg className="cqc__terrain" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
       <defs>
-        <filter id={`${id}-relief`} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
-          <feTurbulence type="fractalNoise" baseFrequency="0.0026" numOctaves="6" seed={planet * 7 + 3} result="n" />
-          <feDiffuseLighting in="n" surfaceScale="16" diffuseConstant="1.15" lightingColor={lit} result="l">
-            <feDistantLight azimuth="235" elevation="30" />
-          </feDiffuseLighting>
-          <feComposite in="l" in2="SourceGraphic" operator="in" />
-        </filter>
+        <linearGradient id={`${id}-ground`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor={base} />
+          <stop offset="1" stopColor="#05080C" stopOpacity="0.9" />
+        </linearGradient>
         <radialGradient id={`${id}-vig`} cx="50%" cy="50%" r="70%">
           <stop offset="55%" stopColor="#05080C" stopOpacity="0" />
           <stop offset="100%" stopColor="#05080C" stopOpacity="0.85" />
@@ -124,8 +141,11 @@ const Terrain = memo(function Terrain({ planet }: { planet: number }) {
         </pattern>
       </defs>
       <rect width={W} height={H} fill={base} />
-      <rect width={W} height={H} fill="#000" filter={`url(#${id}-relief)`} opacity="0.85" />
-            <rect width={W} height={H} fill={`url(#${id}-grid)`} />
+      <rect width={W} height={H} fill={`url(#${id}-ground)`} />
+      <g fill="none" stroke={lit} strokeOpacity="0.09" strokeWidth="1.4">
+        {contours(planet).map((pts, i) => <polyline key={i} points={pts} />)}
+      </g>
+      <rect width={W} height={H} fill={`url(#${id}-grid)`} />
       <rect width={W} height={H} fill={`url(#${id}-vig)`} />
     </svg>
   )
@@ -610,6 +630,8 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
         <div className="cqc__scroll">
           <div className="cqc__chart" role="group" aria-label={`${PLANETS[p].name}: 40 places`}>
             <Terrain planet={p} />
+            <div className="cqc__rul is-t" aria-hidden="true">{Array.from({ length: 16 }, (_, i) => <span key={i}>{String(i * 100).padStart(4, '0')}</span>)}</div>
+            <div className="cqc__rul is-l" aria-hidden="true">{Array.from({ length: 11 }, (_, i) => <span key={i}>{String(i * 100).padStart(4, '0')}</span>)}</div>
             <div className="cqc__tlg">
               <div className="cqc__pm">
                 <button type="button" className="cqc__pp" style={{ ['--pc' as string]: ACCENT[p] }} aria-expanded={pmOpen} aria-haspopup="listbox" title="Every planet" onClick={() => setPmOpen(!pmOpen)}>
@@ -867,6 +889,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                 {myDivs.length > 0 && !shown.length && (
                   <p className="cqc__dnone">{dfilter === 'here' ? 'None of yours on this land.' : dfilter === 'idle' ? 'No idle divisions.' : dfilter === 'zero' ? 'None at 0 integrity.' : `None of yours on ${PLANETS[p].name}.`}</p>
                 )}
+                {shown.length > 0 && <div className="cqc__lh" aria-hidden="true"><span /><span>ATK</span><span>DEF</span><span>Integrity</span><span /><span>{dfilter === 'all' ? 'ETA' : 'Where'}</span></div>}
                 {shown.length > 0 && (
                   <ul className="cqc__divs" aria-label="Your divisions">
                     {shown.map((d) => {
@@ -877,7 +900,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                             <i className={`cqc__pd ${plans[d.cid]?.length ? 'has' : ''}`} />
                             <span className="cqc__sv"><svg viewBox="0 0 24 24" aria-label="ATK"><path d={ICON.attack} /></svg>{n0(d.atk)}</span>
                             <span className="cqc__sv"><svg viewBox="0 0 24 24" aria-label="DEF"><path d={ICON.shield} /></svg>{n0(d.def)}</span>
-                            <span className="cqc__ib"><b className={pc <= 0 ? 'z' : pc < 34 ? 'low' : pc < 67 ? 'mid' : ''} style={{ width: `${pc}%` }} /></span>
+                            <span className={`cqc__seg ${pc < 34 ? 'low' : pc < 67 ? 'mid' : ''}`} aria-hidden="true">{Array.from({ length: 10 }, (_, k) => <i key={k} className={k < Math.ceil(pc / 10) ? 'on' : ''} />)}</span>
                             <span className={`cqc__dp ${d.left <= 0 ? 'z' : ''}`}>{pctOf(d.left, d.gauge)}%</span>
                             <span className={`cqc__de ${arrived(d) ? 'is-at' : ''}`}>{!arrived(d) ? fmtMin(Math.round(((d.arriveAt ?? now) - now) / 60000)) : `${startOf(d, now).planet !== p ? `${PLANETS[startOf(d, now).planet].name.slice(0, 3)} ` : ''}${nameAt(startOf(d, now).planet, startOf(d, now).at)}`}</span>
                           </button>
