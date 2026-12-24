@@ -1012,3 +1012,28 @@ html.cqc-hidebars .mnav { transform: translateY(110%); }
 .cqc__standorb { pointer-events: none; }
 .cqc__standorb .orb { fill: none; stroke: var(--orb); stroke-width: 3; stroke-dasharray: 6 6; transform-box: fill-box; transform-origin: center; animation: cqc-orbit 6s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .cqc__standorb .orb { animation: none; } }
+
+/* division size: a ring sized like its map token (small / medium / large / huge); gold fill = orders planned */
+.cqc__lh, .cqc__divs button { grid-template-columns: 18px minmax(0, 1fr) minmax(0, 1fr) 64px 28px 54px; }
+.cqc__sz { display: grid; place-items: center; width: 18px; height: 18px; }
+.cqc__sz i { border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--steel-300); }
+.cqc__sz.t0 i { width: 6px; height: 6px; }
+.cqc__sz.t1 i { width: 9px; height: 9px; }
+.cqc__sz.t2 i { width: 13px; height: 13px; box-shadow: inset 0 0 0 2px var(--steel-100); }
+.cqc__sz.t3 i { width: 17px; height: 17px; box-shadow: inset 0 0 0 2.5px var(--chrome); }
+.cqc__sz.has i { box-shadow: inset 0 0 0 2px var(--me); background: color-mix(in srgb, var(--me) 35%, transparent); }
+.cqc__divs .cqc__sv { font-weight: 600; }
+.cqc__divs li button:has(.cqc__sz.t0) .cqc__sv, .cqc__divs li button:has(.cqc__sz.t1) .cqc__sv { color: var(--steel-300); }
+.cqc__divs li button:has(.cqc__sz.t3) .cqc__sv { color: var(--chrome); font-weight: 700; }
+/* orders header: the picked division's size, big */
+.cqc__phsz { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--steel-300); font-family: var(--data); font-size: 11px; }
+.cqc__phsz b { color: var(--chrome); font-size: 15px; font-weight: 700; }
+.cqc__phsz .cqc__sz { margin-right: 2px; }
+
+/* desktop: wider dock, and the map no taller than the screen so map + dock fit in one view */
+@media (min-width: 1101px) {
+  .cqc__stage { grid-template-columns: minmax(0, 1fr) 380px; max-width: calc((100svh - 120px) * 1530 / 1040 + 380px); margin-inline: auto; }
+  html.cqc-full .cqc__stage { max-width: none; margin-inline: 0; }
+}
+.cqc__ph { align-items: start; }
+.cqc__phsz { white-space: nowrap; }

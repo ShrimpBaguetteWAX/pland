@@ -42,6 +42,7 @@ const GROUND: [string, string][] = [
 const sizeTier = (d: { atk: number; def: number }) => { const s = d.atk + d.def; return s < 200 ? 0 : s < 1000 ? 1 : s < 3000 ? 2 : 3 }
 /** Divisions on the way: a ringed token (side colour) with a heading arrow, drawn bigger the stronger they are. */
 const MARK_SCALE = [1.05, 1.4, 1.8, 2.3]
+const SIZE_NAME = ['Small', 'Medium', 'Large', 'Huge']
 /**
  * Place codes: one letter per sector (same order on every planet; A is always the spaceport), chosen so
  * no two sound alike when spoken in German (ah, jott, err, uh, iks, üpsilon, tsett), and no O or I that
@@ -934,7 +935,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                       return (
                         <li key={d.cid}>
                           <button type="button" className={`${cur?.cid === d.cid ? 'is-on' : ''} ${dfilter === 'all' && onSel(d) ? 'is-here' : ''}`} aria-pressed={cur?.cid === d.cid} title={`${PLANETS[startOf(d, now).planet].name} ${nameAt(startOf(d, now).planet, startOf(d, now).at)}${d.state === 2 && !arrived(d) ? ` · arrives ${hm(d.arriveAt ?? now)}` : ''}`} onClick={() => pickDiv(d)}>
-                            <i className={`cqc__pd ${plans[d.cid]?.length ? 'has' : ''}`} />
+                            <span className={`cqc__sz t${sizeTier(d)} ${plans[d.cid]?.length ? 'has' : ''}`} title={`${SIZE_NAME[sizeTier(d)]} division${plans[d.cid]?.length ? ' · orders planned' : ''}`} aria-hidden="true"><i /></span>
                             <span className="cqc__sv"><svg viewBox="0 0 24 24" aria-label="ATK"><path d={ICON.attack} /></svg>{n0(d.atk)}</span>
                             <span className="cqc__sv"><svg viewBox="0 0 24 24" aria-label="DEF"><path d={ICON.shield} /></svg>{n0(d.def)}</span>
                             <span className={`cqc__seg ${pc < 34 ? 'low' : pc < 67 ? 'mid' : ''}`} aria-hidden="true">{Array.from({ length: 10 }, (_, k) => <i key={k} className={k < Math.ceil(pc / 10) ? 'on' : ''} />)}</span>
@@ -956,6 +957,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                       <div>
                         <span className="cqc__kk">{cur.state === 2 ? `Arrives in ${fmtMin(Math.max(0, Math.round(((cur.arriveAt ?? now) - now) / 60000)))} · ${hm(cur.arriveAt ?? now)} at` : 'Orders for'}</span>
                         <b>{nameAt(startOf(cur, now).planet, startOf(cur, now).at)}</b>
+                        <span className={`cqc__phsz t${sizeTier(cur)}`}><span className="cqc__sz"><i /></span><b>{n0(cur.atk)}</b> ATK <b>{n0(cur.def)}</b> DEF</span>
                       </div>
                       <span className="cqc__phb">
                         <button type="button" className="cqc__desel" title="Deselect all divisions" onClick={deselect}>Deselect</button>
