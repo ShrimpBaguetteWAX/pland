@@ -74,18 +74,36 @@ export function fight(att: { atk: number; def: number; left: number }, ho: Holde
 
 /** Shortest road route between two places of one planet (place ids, start excluded). */
 export function route(places: CqPlace[], planet: number, from: number, to: number): number[] {
-  const pls = places.filter((x) => x.planet === planet)
-  const prev = new Map<number, number>([[from, -1]])
-  const q = [from]
-  while (q.length) {
-    const c = q.shift()!
-    if (c === to) break
-    for (const o of pls.find((x) => x.id === c)?.steps ?? []) if (!prev.has(o)) { prev.set(o, c); q.push(o) }
+  // The contract sends a move along the shortest path by length (travel times on chain match it), so: Dijkstra.
+  const pls = new Map(places.filter((x) => x.planet === planet).map((x) => [x.id, x]))
+  const dist = new Map<number, number>([[from, 0]])
+  const prev = new Map<number, number>()
+  const done = new Set<number>()
+  while (true) {
+    let u = -1
+    for (const [k, v] of dist) if (!done.has(k) && (u < 0 || v < dist.get(u)!)) u = k
+    if (u < 0 || u === to) break
+    done.add(u)
+    const pu = pls.get(u)
+    if (!pu) continue
+    for (const o of pu.steps) {
+      const po = pls.get(o)
+      if (!po) continue
+      const nd = dist.get(u)! + Math.hypot(po.x - pu.x, po.y - pu.y)
+      if (!dist.has(o) || nd < dist.get(o)!) { dist.set(o, nd); prev.set(o, u) }
+    }
   }
-  if (!prev.has(to)) return []
+  if (from === to || !prev.has(to)) return []
   const out: number[] = []
-  for (let c = to; c !== from && c !== -1; c = prev.get(c)!) out.unshift(c)
+  for (let c = to; c !== from; c = prev.get(c)!) out.unshift(c)
   return out
+}
+
+/** Length of the shortest path between two places, in chart units (0 when there is none). */
+export function routeLength(places: CqPlace[], planet: number, from: number, to: number): number {
+  const at = (id: number) => places.find((x) => x.planet === planet && x.id === id)
+  const pts = [from, ...route(places, planet, from, to)].map(at).filter((x): x is CqPlace => !!x)
+  return pts.length > 1 ? pathLength(pts) : 0
 }
 
 /** Where a division stands once it is done with what it is doing now. */

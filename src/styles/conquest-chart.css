@@ -698,7 +698,7 @@ html.cqc-full .cqc__tl[open] .cqc__lanes { max-height: 30vh; overflow-y: auto; }
 }
 
 /* control strip, top-right of the map: share of the lands per side, solid = linked, faint = cut off */
-.cqc__strip { position: absolute; z-index: 5; right: 98px; top: 10px; width: min(300px, 36%); padding: 7px 10px 6px; background: color-mix(in srgb, var(--void) 88%, transparent); }
+.cqc__hold { position: absolute; z-index: 5; right: 98px; top: 10px; width: min(300px, 36%); padding: 7px 10px 6px; background: color-mix(in srgb, var(--void) 88%, transparent); }
 .cqc__sbar { display: flex; height: 8px; background: var(--line); }
 .cqc__sbar i { display: block; height: 100%; background: color-mix(in srgb, var(--c) 38%, var(--void)); box-shadow: inset -1px 0 var(--void); }
 .cqc__sbar u { display: block; height: 100%; background: var(--c); }
@@ -708,4 +708,14 @@ html.cqc-full .cqc__tl[open] .cqc__lanes { max-height: 30vh; overflow-y: auto; }
 .cqc__skeys b { font-family: var(--data); font-weight: 700; font-size: 11.5px; color: var(--chrome); }
 .cqc__skeys em { font-style: normal; font-family: var(--data); font-weight: 700; font-size: 10.5px; color: var(--c); }
 .cqc__skeys .is-free { color: var(--steel-300); }
-@media (max-width: 560px) { .cqc__strip { width: auto; left: 10px; top: 82px; } }
+@media (max-width: 560px) { .cqc__hold { width: auto; left: 10px; top: 82px; } }
+
+/* a division's path: click its marker (or select your own) to see where it is heading */
+.cqc__route .todo { fill: none; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1 12; }
+.cqc__route .dest { fill: none; stroke-width: 4; stroke-dasharray: 10 8; }
+.cqc__route.is-focus .done { stroke-width: 7; }
+.cqc__route.is-dim { opacity: 0.35; }
+.cqc__mkhit { cursor: pointer; }
+.cqc__mkhit.is-on .cqc__mktip { display: block; }
+/* Move on, pointer on a land further away: the path the single move would take */
+.cqc__reach.is-path { fill: none; stroke-linejoin: round; }
