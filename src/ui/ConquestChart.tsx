@@ -248,6 +248,8 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   // ---- clocks ----
   const notYet = data.season.status < 2 && data.season.opensAt > now
   const clock = (ms: number) => `${Math.floor(ms / 86400000) ? `${Math.floor(ms / 86400000)}d ` : ''}${String(Math.floor((ms % 86400000) / 3600000)).padStart(2, '0')}:${String(Math.floor((ms % 3600000) / 60000)).padStart(2, '0')}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`
+  /** Short duration for the season chip: 13d 10h, 5h 20m, 12m. */
+  const dhm = (ms: number) => { const d = Math.floor(ms / 86400000), h = Math.floor((ms % 86400000) / 3600000), m = Math.floor((ms % 3600000) / 60000); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m` }
   // ---- the next payout, over every planet ----
   const tickAfter = (ms: number) => {
     const d = new Date(ms)
@@ -562,46 +564,13 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
 
   return (
     <section className="cqc" style={{ ['--accent' as string]: ACCENT[p] }}>
-      <header className="cqc__head">
-        <div className="cqc__title">
-          <h2>Conquest</h2>
-          <span className="cqc__strip"><i />{season} · {status}</span>
-        </div>
-        <div className="cqc__clock">
-          <span>{notYet ? 'Starts in' : 'Season ends in'}</span>
-          <b>{clock(Math.max(0, notYet ? data.season.opensAt - now : data.season.endAt - now))}</b>
-        </div>
-        {owed.length > 0 && (
-          <button type="button" className="cqc__claim" disabled={spectating || busy} title={spectating ? 'Read-only: not your account' : undefined} onClick={() => void claim()}>
-            Claim {owed.map(([k, v]) => `${formatNumber(v, k === 'WAX' ? 2 : 2)} ${TOKEN_NAME[k] ?? k}`).join(' + ')}
-          </button>
-        )}
-        <button type="button" className="cqc__ghost" onClick={onSpent}>Spent &amp; earned</button>
-        <button type="button" className="cqc__ghost cqc__fullbtn" aria-pressed={full} title={full ? 'Back to the site (Esc)' : 'Hide the site menu and fill the screen'} onClick={() => setFull(!full)}>{full ? 'Exit full screen' : 'Full screen'}</button>
-      </header>
 
 
       <div className="cqc__stage">
-        {account && myDivs.length > 0 && (
-          <div className="cqc__exec">
-            <button type="button" className="cqc__execgo" disabled={!due.length || busy || !!execWhy} title={execWhy || undefined} onClick={() => void execute()}>
-              {busy && pending === 'conq-plan' ? 'Signing…' : sends.length ? <>Execute {sends.length}<small>{needDef} DEF{needNan ? ` · ${formatNumber(needNan, needNan < 0.1 ? 3 : 2)} Nanites` : ''}</small></> : due.length ? 'Update plans' : 'Nothing due'}
-            </button>
-            <div className="cqc__due">
-              <span>Next</span>
-              <b>{Number.isFinite(nextAt) ? clock(nextAt - now) : '—'}</b>
-              {watching > 0 && <small>{watching} waiting</small>}
-            </div>
-            <div className="cqc__execr">
-              <label className="cqc__auto" title="Send due orders by themselves while this page is open"><input type="checkbox" checked={auto} disabled={spectating} onChange={(e) => setAuto(e.target.checked)} /> Auto</label>
-              <button type="button" className="cqc__lnk" disabled={!Object.keys(plans).length} onClick={() => { savePlans(() => ({})); setPicking(false) }}>Cancel all</button>
-            </div>
-          </div>
-        )}
         <div className="cqc__scroll">
           <div className="cqc__chart" role="group" aria-label={`${PLANETS[p].name}: 40 places`}>
             <Terrain planet={p} />
-            <div className="cqc__tl">
+            <div className="cqc__tlg">
               <div className="cqc__pm">
                 <button type="button" className="cqc__pp" style={{ ['--pc' as string]: ACCENT[p] }} aria-expanded={pmOpen} aria-haspopup="listbox" title="Every planet" onClick={() => setPmOpen(!pmOpen)}>
                   <b>{PLANETS[p].name}</b>
@@ -637,24 +606,52 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
               </div>
             )}
             </div>
-            {anyHeld && (
-              <div className="cqc__hold" aria-label={`Who holds ${PLANETS[p].name}`}>
-                <div className="cqc__sbar">
-                  {control.filter((c) => c.held.length).map((c) => (
-                    <i key={c.sd} style={{ ['--c' as string]: SIDE_COLOR[c.sd], width: `${(c.held.length / places.length) * 100}%` }}>
-                      <u style={{ width: `${(c.on.length / c.held.length) * 100}%` }} />
-                    </i>
-                  ))}
+            <div className="cqc__tr">
+              {anyHeld && (
+                <div className="cqc__hold" aria-label={`Who holds ${PLANETS[p].name}`}>
+                  <div className="cqc__sbar">
+                    {control.filter((c) => c.held.length).map((c) => (
+                      <i key={c.sd} style={{ ['--c' as string]: SIDE_COLOR[c.sd], width: `${(c.held.length / places.length) * 100}%` }}>
+                        <u style={{ width: `${(c.on.length / c.held.length) * 100}%` }} />
+                      </i>
+                    ))}
+                  </div>
+                  <div className="cqc__skeys">
+                    {control.filter((c) => c.held.length).map((c) => (
+                      <span key={c.sd} style={{ ['--c' as string]: SIDE_COLOR[c.sd] }} title={`${c.held.length} lands · ${c.on.length} linked · ${c.pays.length ? `pays ${c.pays.map(([k, v]) => `${formatNumber(v, 3)} ${TOKEN_NAME[k]}`).join(' + ')}` : 'cut off, pays nothing'}`}>
+                        <i />{c.sd === 'me' ? 'You' : c.sd === 'us' ? myAlly || 'Alliance' : c.sd === 'foe' ? c.tags.join(', ') : 'No alliance'} <b>{c.held.length}</b>
+                        {c.seats.length > 0 && <em>{c.seats.join(',')}</em>}
+                      </span>
+                    ))}
+                    <span className="is-free">{places.length - control.reduce((a, c) => a + c.held.length, 0)} free</span>
+                  </div>
                 </div>
-                <div className="cqc__skeys">
-                  {control.filter((c) => c.held.length).map((c) => (
-                    <span key={c.sd} style={{ ['--c' as string]: SIDE_COLOR[c.sd] }} title={`${c.held.length} lands · ${c.on.length} linked · ${c.pays.length ? `pays ${c.pays.map(([k, v]) => `${formatNumber(v, 3)} ${TOKEN_NAME[k]}`).join(' + ')}` : 'cut off, pays nothing'}`}>
-                      <i />{c.sd === 'me' ? 'You' : c.sd === 'us' ? myAlly || 'Alliance' : c.sd === 'foe' ? c.tags.join(', ') : 'No alliance'} <b>{c.held.length}</b>
-                      {c.seats.length > 0 && <em>{c.seats.join(',')}</em>}
+              )}
+                <span className="cqc__season" title={`${season} · ${status}`}>S{String(data.season.id).padStart(2, '0')} · {notYet ? 'starts in ' : ''}{dhm(Math.max(0, notYet ? data.season.opensAt - now : data.season.endAt - now))}</span>
+  <button type="button" className={`cqc__names ${names ? 'is-on' : ''}`} aria-pressed={names} onClick={toggleNames}>Names</button>
+              <button type="button" className="cqc__ic" title="Spent & earned" aria-label="Spent and earned" onClick={onSpent}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM9 10h6M9 14h6M9 18h4" /></svg></button>
+              <button type="button" className="cqc__ic cqc__fullbtn" aria-pressed={full} title={full ? 'Back to the site (Esc)' : 'Full screen'} aria-label={full ? 'Exit full screen' : 'Full screen'} onClick={() => setFull(!full)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={full ? "M9 4v5H4M15 4v5h5M20 15h-5v5M4 15h5v5" : "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"} /></svg></button>
+            </div>
+            {account && (myDivs.length > 0 || owed.length > 0) && (
+              <div className="cqc__cmd">
+                {owed.length > 0 && (
+                  <button type="button" className="cqc__claim" disabled={spectating || busy} title={spectating ? 'Read-only: not your account' : undefined} onClick={() => void claim()}>
+                    Claim {owed.map(([k, v]) => `${formatNumber(v, 2)} ${TOKEN_NAME[k] ?? k}`).join(' + ')}
+                  </button>
+                )}
+                {myDivs.length > 0 && (
+                  <>
+                    <button type="button" className="cqc__execgo" disabled={!due.length || busy || !!execWhy} title={execWhy || undefined} onClick={() => void execute()}>
+                      {busy && pending === 'conq-plan' ? 'Signing…' : sends.length ? <>Execute {sends.length}<small>{needDef} DEF{needNan ? ` · ${formatNumber(needNan, needNan < 0.1 ? 3 : 2)} Nanites` : ''}</small></> : due.length ? 'Update plans' : 'Nothing due'}
+                    </button>
+                    <span className="cqc__due" title={watching > 0 ? `${watching} waiting` : undefined}>
+                      <span>Next</span>
+                      <b>{Number.isFinite(nextAt) ? clock(nextAt - now) : '—'}</b>
                     </span>
-                  ))}
-                  <span className="is-free">{places.length - control.reduce((a, c) => a + c.held.length, 0)} free</span>
-                </div>
+                    <label className="cqc__auto" title="Send due orders by themselves while this page is open"><input type="checkbox" checked={auto} disabled={spectating} onChange={(e) => setAuto(e.target.checked)} /><i />Auto</label>
+                    <button type="button" className="cqc__ic is-x" title="Cancel all plans" aria-label="Cancel all plans" disabled={!Object.keys(plans).length} onClick={() => { savePlans(() => ({})); setPicking(false) }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
+                  </>
+                )}
               </div>
             )}
             <svg className="cqc__over" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
@@ -734,7 +731,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                 </span>
               </span>
             ))}
-            <button type="button" className={`cqc__names ${names ? 'is-on' : ''}`} aria-pressed={names} onClick={toggleNames}>Names</button>
             {places.map((pl) => {
               const h = holderOf(pl.id)
               const kind = KIND[pl.hall]
