@@ -386,6 +386,12 @@ html.cqc-hidebars .mnav { transform: translateY(110%); }
 @media (prefers-reduced-motion: reduce) { .top, .mnav { transition: none; } }
 
 /* ---- narrower screens: board on top, tray below ---- */
+/* land borders (vector, over the printed canvas) */
+.cqc__borders path { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.cqc__borders .b-land { stroke: rgba(10, 8, 6, 0.62); stroke-width: 2.2; }
+.cqc__borders .b-hall { stroke: #0b0908; stroke-width: 4; }
+.cqc__borders .b-coast { stroke: #0b0908; stroke-width: 5; }
+
 /* mercenaries in a division */
 .cqc__mc { justify-self: start; min-width: 22px; font: 700 15px var(--label); font-variant-numeric: tabular-nums; color: var(--me); }
 .cqc__ph h3 .cqc__mc, .cqc__armd .cqc__mc { margin-right: 8px; font-size: inherit; }

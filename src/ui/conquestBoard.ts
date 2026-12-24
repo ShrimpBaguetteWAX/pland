@@ -11,6 +11,7 @@ import { GH, GW, SH, SW, VH, VW, VX, VY, type BoardOut } from './conquestBoardGr
  */
 
 export { VH, VW, VX, VY }
+export type { BoardLines } from './conquestBoardGrid'
 
 const cache = new Map<number, BoardOut>()
 const waiting = new Map<number, ((b: BoardOut) => void)[]>()
@@ -35,7 +36,7 @@ export function useBoardFields(planet: number, places: CqPlace[]) {
       waiting.delete(planet)
       w.terminate()
     }
-    w.postMessage({ planet, places: places.map((p) => ({ id: p.id, seat: p.seat, x: p.x, y: p.y })) })
+    w.postMessage({ planet, places: places.map((p) => ({ id: p.id, seat: p.seat, hall: p.hall, x: p.x, y: p.y })) })
     return () => { live = false }
     // the places of a planet never move during a season
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -48,19 +49,6 @@ export const PRINT: Record<string, [number, number, number]> = { me: [214, 160, 
 const SLATE: [number, number, number][] = [[62, 64, 68], [58, 62, 68], [64, 62, 62], [60, 62, 64], [58, 64, 66], [64, 64, 62], [60, 60, 66]]
 
 const make = (w: number, h: number) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c }
-/** A 1-cell mask scaled up to the world and filled with one colour (optionally softened). */
-function stamp(mask: HTMLCanvasElement, color: string, blur: number) {
-  const c = make(VW, VH), x = c.getContext('2d')!
-  if (blur) x.filter = `blur(${blur}px)`
-  x.imageSmoothingEnabled = true
-  x.drawImage(mask, 0, 0, VW, VH)
-  x.filter = 'none'
-  x.globalCompositeOperation = 'source-in'
-  x.fillStyle = color
-  x.fillRect(0, 0, VW, VH)
-  return c
-}
-
 /**
  * Paint the board. sides: per place id, who holds it ('me' | 'us' | 'foe' | 'solo'), or nothing.
  * places: the planet's places in the order the worker got them (fields.ids).
@@ -84,22 +72,17 @@ export function paintBoard(cv: HTMLCanvasElement, f: BoardOut, places: CqPlace[]
     const s = sides.get(p.id)
     return s ? PRINT[s] : p.hall === 0 ? PRINT.port : SLATE[p.hall % SLATE.length]
   })
-  const fill = make(GW, GH), ln = make(GW, GH), hb = make(GW, GH)
-  const fx = fill.getContext('2d')!, lx = ln.getContext('2d')!, hx = hb.getContext('2d')!
-  const img = fx.createImageData(GW, GH), li = lx.createImageData(GW, GH), hi = hx.createImageData(GW, GH)
+  const fill = make(GW, GH)
+  const fx = fill.getContext('2d')!
+  const img = fx.createImageData(GW, GH)
   const d = img.data
   for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
     const i = y * GW + x, k = o[i]
     if (k < 0) continue
     const c = colorOf[k]
     d[i * 4] = c[0]; d[i * 4 + 1] = c[1]; d[i * 4 + 2] = c[2]; d[i * 4 + 3] = 255
-    const nb = [x < GW - 1 ? i + 1 : -1, y < GH - 1 ? i + GW : -1, x > 0 ? i - 1 : -1, y > 0 ? i - GW : -1]
-    for (const j of nb) {
-      if (j < 0 || o[j] < 0) { hi.data[i * 4 + 3] = 255; continue }
-      if (o[j] !== k) (pl[o[j]]?.hall !== pl[k]?.hall ? hi : li).data[i * 4 + 3] = 255
-    }
   }
-  fx.putImageData(img, 0, 0); lx.putImageData(li, 0, 0); hx.putImageData(hi, 0, 0)
+  fx.putImageData(img, 0, 0)
   // the print casts a soft shadow on the sea
   ctx.save(); ctx.globalAlpha = 0.7; ctx.filter = 'blur(7px)'; ctx.drawImage(fill, 7, 7, VW, VH); ctx.restore()
   ctx.imageSmoothingEnabled = true
@@ -121,8 +104,5 @@ export function paintBoard(cv: HTMLCanvasElement, f: BoardOut, places: CqPlace[]
   sx.globalCompositeOperation = 'destination-in'
   sx.drawImage(fill, 0, 0, VW, VH)
   ctx.drawImage(sp, 0, 0)
-  // land borders thin, coast and hall borders heavy
-  ctx.drawImage(stamp(ln, 'rgba(10,8,6,.6)', 0.5), 0, 0)
-  const th = stamp(hb, '#0b0908', 0.9)
-  ctx.drawImage(th, 0, 0); ctx.drawImage(th, 0, 0); ctx.drawImage(th, 0, 0)
+  // the borders themselves are vector lines over the print (fields.lines), sharp at any size
 }

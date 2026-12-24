@@ -11,5 +11,7 @@ export const SRES = 3
 export const SW = Math.floor(VW / SRES)
 export const SH = Math.floor(VH / SRES)
 
-export interface BoardIn { planet: number; places: { id: number; seat: boolean; x: number; y: number }[] }
-export interface BoardOut { planet: number; ids: number[]; owners: Int16Array; shade: Uint8ClampedArray }
+export interface BoardIn { planet: number; places: { id: number; seat: boolean; hall: number; x: number; y: number }[] }
+/** Borders as SVG path data in world units: between lands of one hall, between halls, and the coast. */
+export interface BoardLines { land: string; hall: string; coast: string }
+export interface BoardOut { planet: number; ids: number[]; owners: Int16Array; shade: Uint8ClampedArray; lines: BoardLines }

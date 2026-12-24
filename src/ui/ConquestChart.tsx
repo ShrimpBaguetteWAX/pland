@@ -926,6 +926,14 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                 <defs>
                   <marker id="cqc-arw" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto"><path d="M0 0 10 5 0 10z" fill={SIDE_COLOR.me} stroke={INK} strokeWidth="1" /></marker>
                 </defs>
+                {/* borders: vector lines traced by the worker, sharp at any size */}
+                {fields && (
+                  <g className="cqc__borders" aria-hidden="true">
+                    <path className="b-land" d={fields.lines.land} />
+                    <path className="b-hall" d={fields.lines.hall} />
+                    <path className="b-coast" d={fields.lines.coast} />
+                  </g>
+                )}
                 <g className="cqc__roads" aria-hidden="true">
                   {roads.map(([a, b]) => <line key={`${a.id}-${b.id}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} />)}
                 </g>
