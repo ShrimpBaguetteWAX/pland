@@ -966,18 +966,39 @@ html.cqc-hidebars .mnav { transform: translateY(110%); }
 .cqc__desel { min-height: 28px; padding: 0 10px; border: 1px solid var(--line-hi); background: none; color: var(--steel-100); font-family: var(--display) !important; font-weight: 700; font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase; }
 .cqc__desel:hover { color: var(--chrome); border-color: var(--steel-300); }
 
-/* holder row: ATK you need to beat it / to take it to 0 % in one attack */
 
-.cqc__need { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
-.cqc__need > span { display: grid; gap: 1px; padding: 6px 8px; background: var(--hull); box-shadow: inset 2px 0 0 var(--line-hi); color: var(--steel-300); font-family: var(--data); font-size: 11px; }
-.cqc__need > span:last-child { box-shadow: inset 2px 0 0 var(--ok); }
-.cqc__need small { color: var(--steel-300); font-family: var(--display); font-weight: 600; font-size: 9.5px; letter-spacing: 0.14em; text-transform: uppercase; }
-.cqc__need b { color: var(--chrome); font-size: 15px; }
-.cqc__need > span { display: block; }
-.cqc__need small { display: block; margin-bottom: 2px; }
-.cqc__need b { margin-right: 4px; }
 
 /* picked division: path stays in its side colour (--sel set per route), an orange ring orbits the token */
 @keyframes cqc-orbit { to { transform: rotate(360deg); } }
 .cqc__route .tok .orb { fill: none; stroke: var(--orb, #ff8a1f); stroke-width: 3; stroke-dasharray: 6 6; animation: cqc-orbit 6s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .cqc__route .tok .orb { animation: none; } }
+
+/* holder row: a ladder of the ATK you need, from wearing them down to taking it at 0 % */
+.cqc__ladder { grid-column: 1 / -1; margin: 8px 0 0; padding: 0; list-style: none; background: var(--plate); }
+.cqc__ladder li { display: grid; grid-template-columns: 62px minmax(0, 1fr); align-items: stretch; min-height: 52px; border-bottom: 1px solid var(--line); }
+.cqc__ladder li:last-child { border-bottom: 0; }
+.cqc__ladder .num { display: grid; place-content: center; text-align: center; background: var(--hull); border-right: 1px solid var(--line); font-family: var(--data); font-weight: 700; font-size: 16px; }
+.cqc__ladder .num small { display: block; margin-top: -2px; color: var(--steel-300); font-family: var(--display); font-weight: 600; font-size: 9px; letter-spacing: 0.16em; }
+.cqc__ladder .tx { padding: 7px 10px; color: var(--steel-100); font-size: 12px; line-height: 1.35; }
+.cqc__ladder .tx b { display: block; font-family: var(--display); font-weight: 700; font-size: 12.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--chrome); }
+.cqc__ladder li.lo .num, .cqc__ladder li.lo .tx b { color: var(--amber); }
+.cqc__ladder li.ko .num { background: var(--ok); color: #04210f; }
+.cqc__ladder li.ko .num small { color: #0b3a22; }
+.cqc__ladder li.ko .tx b { color: var(--ok); }
+.cqc__ladder li.is-you { background: color-mix(in srgb, var(--me) 10%, transparent); box-shadow: inset 3px 0 0 var(--me); }
+.cqc__yours { display: block; margin-top: 3px; color: var(--me); font-family: var(--data); font-weight: 600; font-size: 11px; }
+
+/* land under threat: crosshair badge at the pin's upper left (red: ours at risk, gold: you can take it, blue: an ally can) */
+.cqc__threat { position: absolute; z-index: 3; left: calc(var(--m) * -0.88); bottom: calc(50% - var(--m) * 0.36); display: grid; place-items: center; width: calc(var(--m) * 0.72); height: calc(var(--m) * 0.72); min-width: 18px; min-height: 18px; clip-path: polygon(25% 0, 100% 0, 100% 75%, 75% 100%, 0 100%, 0 25%); background: var(--foe); pointer-events: auto; }
+.cqc__threat.is-me { background: var(--me); }
+.cqc__threat.is-us { background: var(--us); }
+.cqc__threat svg { width: 76%; height: 76%; fill: none; stroke: #0a0e13; stroke-width: 2.6; stroke-linecap: square; }
+.cqc__threat svg .f { fill: #0a0e13; stroke: none; }
+
+/* command bar at the top centre of the map */
+.cqc__cmd { top: 12px; bottom: auto; }
+@container (max-width: 1060px) { .cqc__cmd { top: 52px; left: 12px; transform: none; } }
+/* dock row: the land name is green while the division holds (defends) it */
+.cqc__de.is-hold { color: var(--ok); }
+.cqc__de.is-hold { display: inline-flex; gap: 4px; align-items: center; justify-content: flex-end; }
+.cqc__shd { flex: none; width: 11px; height: 11px; fill: var(--ok); }

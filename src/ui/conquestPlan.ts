@@ -84,6 +84,24 @@ export function attackNeeds(ho: { def: number; fort: number; left: number }) {
   return { fd, beat: Math.min(fd + 1, ko), ko }
 }
 
+/**
+ * Attack again and again with one division until it takes the land (same rules as fight(); integrity on
+ * both sides carries over, nothing is repaired in between). n: attacks until it takes the land; ko: the
+ * last one left them at 0 %; out: your division hit 0 integrity first (after `done` attacks, `theirs` left);
+ * stuck: it cannot hurt them at all.
+ */
+export function attackRun(att: { atk: number; def: number; left: number }, ho: Holder) {
+  let aL = att.left, hL = ho.left, lost = 0
+  for (let n = 1; n <= 200; n++) {
+    const r = fight({ ...att, left: aL }, { ...ho, left: hL })
+    if (r.takes) return { n, ko: r.hl >= hL, lost: lost + r.al, out: false, stuck: false, done: n, theirs: Math.max(0, hL - r.hl) }
+    if (r.hl <= 0) return { n: Infinity, ko: false, lost, out: false, stuck: true, done: n - 1, theirs: hL }
+    hL -= r.hl; aL -= r.al; lost += r.al
+    if (aL <= 0) return { n: Infinity, ko: false, lost, out: true, stuck: false, done: n, theirs: hL }
+  }
+  return { n: Infinity, ko: false, lost, out: false, stuck: true, done: 200, theirs: hL }
+}
+
 /** Shortest road route between two places of one planet (place ids, start excluded). */
 export function route(places: CqPlace[], planet: number, from: number, to: number): number[] {
   // The contract sends a move along the shortest path by length (travel times on chain match it), so: Dijkstra.

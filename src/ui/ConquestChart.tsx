@@ -7,7 +7,7 @@ import { queryClient } from '@/data/queryClient'
 import { formatNumber } from '@/lib/format'
 import { useTransaction } from '@/wallet/useTransaction'
 
-import { OUTCOME, pathLength, route, routeLength, travelMinutes, schedule, startOf, usePlans, type Holder, type PlanDiv, type Planned, type Step, attackNeeds } from './conquestPlan'
+import { OUTCOME, pathLength, route, routeLength, travelMinutes, schedule, startOf, usePlans, type Holder, type PlanDiv, type Planned, type Step, attackNeeds, attackRun } from './conquestPlan'
 
 import '../styles/conquest-chart.css'
 
@@ -255,6 +255,25 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
   const who = (d: Div) => (d.ally ? `[${d.ally}] ${d.owner}` : d.owner)
   const here = (id: number) => divs.filter((d) => !d.moving && d.planet === p && d.sector === id)
   const coming = (id: number) => divs.filter((d) => d.moving && d.toPlanet === p && d.toSector === id)
+  /**
+   * A land under threat: a division that can take it (in one attack or several, with the integrity both
+   * sides have now) is on the way there or already standing on it. Red over your or an ally's land when it
+   * is a foe; over a foe's land gold when one of yours can, else blue when an ally's can.
+   */
+  const threatOf = (id: number) => {
+    const h = holderOf(id)
+    if (!h || h.down) return null
+    const ho = { cid: h.cid, owner: h.owner, team: team(h), atk: h.atk, def: h.def, fort: fortOf(id), left: h.left }
+    const ours = friend(h)
+    const hits = [...coming(id), ...here(id).filter((d) => d.cid !== h.cid)]
+      .filter((d) => !d.down && (ours ? !friend(d) : friend(d)))
+      .map((d) => ({ d, r: attackRun({ atk: d.atk, def: d.def, left: d.left }, ho) }))
+      .filter((x) => Number.isFinite(x.r.n))
+    if (!hits.length) return null
+    const kind = ours ? 'foe' : hits.some((x) => x.d.mine) ? 'me' : 'us'
+    const text = hits.map(({ d, r }) => `${d.mine ? 'You' : who(d)} · ${n0(d.atk)} ATK · ${d.moving ? `arrives ${hm(d.arriveAt ?? now)}` : 'is there'} · takes it ${r.n === 1 ? 'in one attack' : `in ${r.n} attacks`}`).join('\n')
+    return { kind, text }
+  }
   const minutesTo = (d: Div) => (d.arriveAt ? Math.max(0, Math.round((d.arriveAt - now) / 60000)) : 0)
 
   const hallNames = PLANETS[p].sectors
@@ -827,6 +846,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                   )}
                   {h?.down && <span className="cqc__zero">0</span>}
                   {players && h && !h.mine && <span className="cqc__tag is-who">{who(h)}</span>}
+                  {(() => { const th = threatOf(pl.id); return th && <span className={`cqc__threat is-${th.kind}`} title={th.text} aria-label={`Under threat: ${th.text}`}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5" /><path d="M12 2v5M12 17v5M2 12h5M17 12h5" /><circle className="f" cx="12" cy="12" r="2" /></svg></span> })()}
                   {reach.has(pl.id) && <span className={`cqc__mv c-${reach.get(pl.id)!.res}`} style={{ ['--d' as string]: `${reachIds.indexOf(pl.id) * 70}ms` }}>{reach.get(pl.id)!.label}</span>}
                   {h && !reach.has(pl.id) && (() => {
                     const fd = Math.floor(h.def * (1 + 0.1 * fortOf(pl.id)))
@@ -900,7 +920,7 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                             <span className="cqc__sv"><svg viewBox="0 0 24 24" aria-label="DEF"><path d={ICON.shield} /></svg>{n0(d.def)}</span>
                             <span className={`cqc__seg ${pc < 34 ? 'low' : pc < 67 ? 'mid' : ''}`} aria-hidden="true">{Array.from({ length: 10 }, (_, k) => <i key={k} className={k < Math.ceil(pc / 10) ? 'on' : ''} />)}</span>
                             <span className={`cqc__dp ${d.left <= 0 ? 'z' : ''}`}>{pctOf(d.left, d.gauge)}%</span>
-                            <span className={`cqc__de ${arrived(d) ? 'is-at' : ''}`}>{!arrived(d) ? fmtMin(Math.round(((d.arriveAt ?? now) - now) / 60000)) : `${startOf(d, now).planet !== p ? `${PLANETS[startOf(d, now).planet].name.slice(0, 3)} ` : ''}${nameAt(startOf(d, now).planet, startOf(d, now).at)}`}</span>
+                            <span className={`cqc__de ${arrived(d) ? 'is-at' : ''} ${d.state === 1 ? 'is-hold' : ''}`} title={d.state === 1 ? 'Holding this land' : undefined}>{d.state === 1 && <svg className="cqc__shd" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z" /></svg>}{!arrived(d) ? fmtMin(Math.round(((d.arriveAt ?? now) - now) / 60000)) : `${startOf(d, now).planet !== p ? `${PLANETS[startOf(d, now).planet].name.slice(0, 3)} ` : ''}${nameAt(startOf(d, now).planet, startOf(d, now).at)}`}</span>
                           </button>
                         </li>
                       )
@@ -1052,12 +1072,35 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
                               </span>
                               <span className={`cqc__int ${d.pct < 34 ? 'low' : d.pct < 67 ? 'mid' : ''}`} title="Integrity">{d.pct}%</span>
                               {g === 'Holding' && !isFriend(d.owner) && (() => {
-                                const n = attackNeeds({ def: d.def, fort: fortOf(d.sector), left: d.left })
-                                return (
-                                  <span className="cqc__need">
-                                    <span title="ATK above their DEF; you also have to deal more integrity than you take"><small>To beat</small><b>{n0(n.beat)}</b> ATK</span>
-                                    <span title="Takes all their integrity in one attack"><small>To 0 % in one attack</small><b>{n0(n.ko)}</b> ATK</span>
+                                const ho = { cid: d.cid, owner: d.owner, team: d.ally || d.owner, atk: d.atk, def: d.def, fort: fortOf(d.sector), left: d.left }
+                                const n = attackNeeds(ho)
+                                const one = n.beat === n.ko
+                                const mineAt = cur ? (cur.atk >= n.ko ? 'ko' : cur.atk >= n.beat ? 'w' : 'lo') : null
+                                const run = cur ? attackRun({ atk: cur.atk, def: cur.def, left: cur.left }, ho) : null
+                                const you = cur && run && (
+                                  <span className="cqc__yours">
+                                    ▲ Your {n0(cur.atk)} ATK: {run.stuck ? 'cannot hurt them' : run.out ? `runs out after ${run.done} attack${run.done === 1 ? '' : 's'}, they keep ${Math.ceil((run.theirs / Math.max(1, d.gauge)) * 100)} %` : run.n === 1 ? (run.ko ? 'takes it in one attack, them at 0 %' : 'takes it in one attack') : `takes it after ${run.n} attacks${run.ko ? ', them at 0 %' : ''} (you lose ${n0(run.lost)} integrity)`}
                                   </span>
+                                )
+                                return (
+                                  <ol className="cqc__ladder" aria-label="ATK you need">
+                                    {n.beat > 10 && (
+                                      <li className={`lo ${mineAt === 'lo' ? 'is-you' : ''}`}>
+                                        <span className="num">&lt;{n0(n.beat)}<small>ATK</small></span>
+                                        <span className="tx"><b>Wears them down</b>Takes some integrity each time; several attacks can still win.{mineAt === 'lo' && you}</span>
+                                      </li>
+                                    )}
+                                    {!one && (
+                                      <li className={`w ${mineAt === 'w' ? 'is-you' : ''}`}>
+                                        <span className="num">{n0(n.beat)}+<small>ATK</small></span>
+                                        <span className="tx"><b>Takes it</b>They drop out with integrity left.{mineAt === 'w' && you}</span>
+                                      </li>
+                                    )}
+                                    <li className={`ko ${mineAt === 'ko' ? 'is-you' : ''}`}>
+                                      <span className="num">{n0(n.ko)}+<small>ATK</small></span>
+                                      <span className="tx"><b>Takes it · 0 %</b>{d.pct < 100 ? `They are at ${d.pct} %, so it takes less.` : 'They are out of the fight.'}{mineAt === 'ko' && you}</span>
+                                    </li>
+                                  </ol>
                                 )
                               })()}
                             </li>
