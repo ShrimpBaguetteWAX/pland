@@ -36,9 +36,16 @@ const ALL_PAGES: Page[] = ['divisions', 'missions', 'campaigns', 'conquest', 'fo
 const Couch = lazy(() => import('./ui/Couch'))
 /** The page named in the address (#missions); Divisions when there is none or it is unknown. */
 function pageFromHash(): Page {
-  const h = window.location.hash.replace('#', '') as Page
+  const h = window.location.hash.replace('#', '').split('?')[0] as Page
   return ALL_PAGES.includes(h) ? h : 'divisions'
 }
+
+/**
+ * Bare view: ?fullscreen (in the query or after the page, as in #conquest?fullscreen) hides the
+ * site's header bar and menu, e.g. for a second screen with just the map.
+ */
+const BARE = /[?&]fullscreen\b/.test(window.location.search) || /\?(.*&)?fullscreen\b/.test(window.location.hash)
+if (BARE) document.documentElement.classList.add('pd-bare')
 
 const MENU: [string, IconName][] = [
   ['Divisions', 'army'],
@@ -259,7 +266,7 @@ export function App() {
   // The page is in the address (#market), so a reload or a shared link opens the same page.
   const [page, setPage] = useState<Page>(pageFromHash)
   useEffect(() => {
-    const want = page === 'divisions' ? '' : '#' + page
+    const want = (page === 'divisions' ? '' : '#' + page) + (BARE && window.location.hash.includes('?') ? (page === 'divisions' ? '#divisions' : '') + '?fullscreen' : '')
     if (window.location.hash !== want) window.history.replaceState(null, '', window.location.pathname + window.location.search + want)
     // The browser tab names the page too.
     document.title = 'Planetary Defense · ' + page.charAt(0).toUpperCase() + page.slice(1)

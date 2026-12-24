@@ -6233,3 +6233,6 @@ code {
     padding-right: 14px;
   }
 }
+
+/* bare view (?fullscreen): no site header bar or menu */
+html.pd-bare .top, html.pd-bare .mnav { display: none !important; }

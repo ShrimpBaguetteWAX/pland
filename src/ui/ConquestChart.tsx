@@ -630,8 +630,6 @@ export function ConquestChart({ data, account, spectating, onSpent }: { data: Cq
         <div className="cqc__scroll">
           <div className="cqc__chart" role="group" aria-label={`${PLANETS[p].name}: 40 places`}>
             <Terrain planet={p} />
-            <div className="cqc__rul is-t" aria-hidden="true">{Array.from({ length: 16 }, (_, i) => <span key={i}>{String(i * 100).padStart(4, '0')}</span>)}</div>
-            <div className="cqc__rul is-l" aria-hidden="true">{Array.from({ length: 11 }, (_, i) => <span key={i}>{String(i * 100).padStart(4, '0')}</span>)}</div>
             <div className="cqc__tlg">
               <div className="cqc__pm">
                 <button type="button" className="cqc__pp" style={{ ['--pc' as string]: ACCENT[p] }} aria-expanded={pmOpen} aria-haspopup="listbox" title="Every planet" onClick={() => setPmOpen(!pmOpen)}>

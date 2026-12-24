@@ -808,15 +808,10 @@ html.cqc-hidebars .mnav { transform: translateY(110%); }
 }
 .cqc__stage { border-color: var(--line-hi); box-shadow: 0 3px 0 #000; }
 
-/* map frame: rulers along the top and left edge, corner brackets at the bottom */
-.cqc__rul { position: absolute; z-index: 4; display: flex; justify-content: space-between; color: var(--steel-500); font-family: var(--data); font-weight: 500; font-size: clamp(7px, 0.62cqw, 9px); pointer-events: none; background: color-mix(in srgb, var(--void) 78%, transparent); }
-.cqc__rul.is-t { left: 0; right: 0; top: 0; height: 18px; align-items: center; padding: 0 6px 0 30px; border-bottom: 1px solid var(--line); }
-.cqc__rul.is-l { left: 0; top: 18px; bottom: 0; width: 26px; flex-direction: column; align-items: center; padding: 6px 0; border-right: 1px solid var(--line); }
+/* map frame: corner brackets at the bottom */
 .cqc__chart::before, .cqc__chart::after { content: ''; position: absolute; z-index: 4; bottom: 8px; width: 22px; height: 22px; border: 2px solid var(--steel-300); pointer-events: none; }
-.cqc__chart::before { left: 34px; border-right: 0; border-top: 0; }
+.cqc__chart::before { left: 8px; border-right: 0; border-top: 0; }
 .cqc__chart::after { right: 8px; border-left: 0; border-top: 0; }
-.cqc__tlg { left: 36px; top: 28px; }
-.cqc__tr { top: 28px; }
 
 /* roads: finer dotted lines that turn solid in the holder's colour */
 .cqc__road-under { stroke-width: 6; stroke-opacity: 0.55; }
